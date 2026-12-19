@@ -13,7 +13,7 @@ import { connect } from "@workfloor/database";
 async function main() {
   const admin = connect();
   const schema = "system_" + randomUUID().replaceAll("-", "");
-  const model = "fixture-" + schema;
+  const model = "fixture-system-" + schema.slice(-10);
   const root = await mkdtemp(join(tmpdir(), "wf-system-"));
   const source = join(root, "source"),
     storage = join(root, "checkpoints");
@@ -50,6 +50,11 @@ async function main() {
       ...process.env,
       DATABASE_URL: url.href,
       OPENAI_API_KEY: "",
+      ANTHROPIC_API_KEY: "",
+      WORKFLOOR_CLAUDE_BIN: "",
+      WORKFLOOR_ANTHROPIC_MODELS: "",
+      WORKFLOOR_CLAUDE_MODELS: "",
+      WORKFLOOR_REASONING: "",
       WORKFLOOR_API_MODELS: "",
       WORKFLOOR_PLANNER: "",
       WORKFLOOR_CODEX_BIN: "",
@@ -69,9 +74,6 @@ async function main() {
       WORKFLOOR_CLI_MODELS: model + ",fixture-second",
       WORKFLOOR_PLANNER: "cli/" + model,
       WORKFLOOR_CHECKPOINTS: storage,
-      // Exercises API configuration and rejection only. There is no live credential.
-      OPENAI_API_KEY: "fixture-only",
-      WORKFLOOR_API_MODELS: "fixture-first,fixture-last",
     });
     launch([
       "apps/web/node_modules/next/dist/bin/next",

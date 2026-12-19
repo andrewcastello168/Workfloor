@@ -5,6 +5,7 @@ import { defaultProject, type Run, type Worker, type WorkerInput } from "@workfl
 async function office(page: Page) {
   await page.goto("/");
   await expect(page.getByRole("status")).toHaveText("Connected");
+  await page.getByRole("button", { name: "Open Workfloor", exact: true }).click();
 }
 
 test("assign a check at a desk and receive its persisted output over WebSocket", async ({ page }) => {
@@ -38,7 +39,7 @@ test("assign a check at a desk and receive its persisted output over WebSocket",
     )
     .toBe(true);
   await page.getByRole("button", { name: "Close" }).click();
-  await page.getByRole("navigation").getByText("Runs").click();
+  await page.getByRole("button", { name: "Runs", exact: true }).click();
   await page.getByRole("searchbox").fill("Analyze");
   await expect(page.getByRole("button", { name: /Analyze project structure/ }).first()).toBeVisible();
 });
@@ -84,7 +85,7 @@ test("mobile zoom, day and night, reduced motion and expansion", async ({ page }
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Settings" }).click();
   await page.getByRole("checkbox").uncheck();
-  await page.getByRole("button", { name: "Done" }).click();
+  await page.getByRole("button", { name: "Open studio" }).click();
   await page.reload();
   await expect(page.getByRole("status")).toHaveText("Connected");
   await expect(page.getByRole("button", { name: "Switch to day" })).toBeVisible();
@@ -158,7 +159,7 @@ test("create a project, review a two-worker handoff, inspect usage, reject a rer
   await button("New project").click();
   await page.getByLabel("Project name").fill(name);
   await button("Create project").click();
-  await expect(button("Projects")).toContainText(name);
+  await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
   await button("New run").click();
   await page.getByLabel("Run name").fill("Workspace audit");
   await page.getByRole("combobox", { name: "Worker", exact: true }).selectOption("Nova");
@@ -183,7 +184,7 @@ test("create a project, review a two-worker handoff, inspect usage, reject a rer
   await expect(page.locator(".totals").first()).toContainText("3");
   await button("Projects").click();
   await button("Archive " + name).click();
-  await expect(button("Projects")).not.toContainText(name);
+  await expect(page.getByRole("button", { name: "Open " + name })).toHaveCount(0);
 });
 
 test("add a project worker, execute a check and retire the membership", async ({ page }) => {
@@ -196,7 +197,7 @@ test("add a project worker, execute a check and retire the membership", async ({
   await page.getByLabel("Role", { exact: true }).fill("Release engineer");
   await button("Create worker").click();
   await expect(page.getByRole("button", { name: new RegExp(name) })).toBeVisible();
-  await button("Office").click();
+  await button("Open studio").click();
   await button("Next room").click();
   await expect(page.locator(".nametag")).toContainText(name);
   await button("Workers").click();
@@ -233,6 +234,18 @@ test("refine in chat before approving one runnable proposal", async ({ page }) =
   await prompt.fill("Use Git instead");
   await prompt.press("Enter");
   await expect(page.locator(".plan")).toContainText("Review Git changes");
+  await page.getByRole("button", { name: "Edit proposed worker Sage" }).click();
+  await expect(page.getByRole("button", { name: "Update proposal" })).toBeInViewport({ ratio: 1 });
+  await page.setViewportSize({ width: 1480, height: 1080 });
+  await page.screenshot({ path: test.info().outputPath("edit-worker.png"), animations: "disabled" });
+  await page.getByLabel("Role", { exact: true }).fill("Release reviewer");
+  await page.getByLabel("Name", { exact: true }).fill("Ellis");
+  await page.getByRole("button", { name: "Update proposal" }).click();
+  await expect(page.locator(".plan")).toContainText("Release reviewer");
+  await expect(page.locator(".plan li")).toContainText("Ellis");
+  await page.getByRole("button", { name: "Approve & start" }).scrollIntoViewIfNeeded();
+  await page.screenshot({ path: test.info().outputPath("studio.png"), animations: "disabled" });
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await page.getByRole("button", { name: "Approve & start" }).click();
   await expect(page.getByRole("dialog").locator("pre")).toContainText("##");
   await page.getByRole("button", { name: "Close" }).click();
@@ -315,7 +328,7 @@ test("ambiguous changes stay in chat until clarified, and separate plans stay se
   const created = page.waitForResponse((res) => res.url().endsWith("/api/projects") && res.status() === 201);
   await page.getByRole("button", { name: "Create project" }).click();
   const { id: projectId } = await (await created).json();
-  await expect(projects).toContainText(name);
+  await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
   const runs: Run[] = [];
   try {
     for (const title of ["Customer app", "Admin app"]) {
@@ -369,5 +382,86 @@ test("ambiguous changes stay in chat until clarified, and separate plans stay se
       });
     }
     await request.patch("/api/projects/" + projectId, { data: { archived: true } });
+  }
+});
+
+test("Projects opens first and a planner can be changed without sending a prompt", async ({
+  page,
+  request,
+}) => {
+  test.skip(!process.env.WF_TEST_PLANNER, "Needs isolated planner");
+  await page.setViewportSize({ width: 1440, height: 950 });
+  await page.goto("/");
+  await expect(page.getByRole("button", { name: "Open Workfloor" })).toBeVisible();
+  await expect(page.getByRole("navigation").getByRole("button")).toHaveText([
+    "Projects",
+    "Workers",
+    "Usage",
+    "Settings",
+  ]);
+  await expect(page.getByRole("heading", { name: "Projects" })).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath("projects.png") });
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const planner = page.getByLabel("Default AI planner");
+  await expect(planner).toHaveValue(/^cli\/fixture-system/);
+  const previous = await planner.inputValue();
+  const read = async () => await (await request.get("/api/setup")).json();
+  try {
+    await planner.selectOption("cli/fixture-second");
+    await expect.poll(async () => (await read()).capabilities.planner.model).toBe("fixture-second");
+    await expect(page.getByText("Planner preference saved.")).toBeVisible();
+    await page.reload();
+    await expect(planner).toHaveValue("cli/fixture-second");
+    await expect(page.getByRole("status")).toHaveText("Connected");
+    await page.screenshot({ path: test.info().outputPath("settings.png"), animations: "disabled" });
+    await page.setViewportSize({ width: 375, height: 812 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375);
+    await page.getByRole("button", { name: "Projects", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Open Workfloor" })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375);
+    await page.screenshot({
+      path: test.info().outputPath("mobile-projects.png"),
+      fullPage: true,
+      animations: "disabled",
+    });
+  } finally {
+    await request.post("/api/setup", {
+      data: { action: "planner", planner: { engine: "cli", model: previous.slice(4) } },
+    });
+  }
+});
+
+test("a project draft survives setup without auto-sending or leaking into other projects", async ({
+  page,
+  request,
+}) => {
+  test.skip(!process.env.WF_TEST_PLANNER, "Needs isolated planner");
+  const state = await (await request.get("/api/setup")).json();
+  const planner = state.capabilities.planner;
+  expect(planner).toBeTruthy();
+  const switchPlanner = async (value: unknown) => {
+    const response = await request.post("/api/setup", { data: { action: "planner", planner: value } });
+    expect(response.ok()).toBeTruthy();
+  };
+  try {
+    await switchPlanner(null);
+    await office(page);
+    const prompt = page.getByRole("textbox", { name: "Message planner" });
+    await prompt.fill("Draft for this project only");
+    await page.getByRole("button", { name: "Connect a planner" }).click();
+    const choice = page.getByLabel("Default AI planner");
+    await choice.selectOption(planner.engine + "/" + planner.model);
+    await expect(page.getByText("Planner preference saved.")).toBeVisible();
+    await page.getByRole("button", { name: "Open studio" }).click();
+    await expect(prompt).toHaveValue("Draft for this project only");
+    await expect(page.getByRole("button", { name: "Send message" })).toBeEnabled();
+    await page.getByRole("button", { name: "Projects", exact: true }).click();
+    await page.getByRole("button", { name: "New project" }).click();
+    await page.getByLabel("Project name").fill("Separate " + randomUUID().slice(0, 8));
+    await page.getByRole("button", { name: "Create project" }).click();
+    await expect(prompt).toHaveValue("");
+    await expect(page.locator(".thread article")).toHaveCount(0);
+  } finally {
+    await switchPlanner(planner);
   }
 });

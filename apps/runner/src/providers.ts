@@ -2,9 +2,9 @@ import { spawn } from "node:child_process";
 import { accessSync, constants, realpathSync, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import type { Job, Result } from "@workfloor/database";
-import type { Capabilities } from "@workfloor/shared";
+import { available, providers, type Effort, type Capabilities, type Provider } from "@workfloor/shared";
 
-function models(list: string | undefined) {
+export function models(list: string | undefined) {
   const names =
     list
       ?.split(",")
@@ -36,14 +36,23 @@ export function configuration(root: string, env: NodeJS.ProcessEnv) {
       throw new Error("Configure an absolute Codex executable path");
     accessSync(bin, constants.X_OK);
   }
+  const claude = env.WORKFLOOR_CLAUDE_BIN;
+  if (claude) {
+    if (!isAbsolute(claude) || !statSync(claude).isFile())
+      throw Error("Configure an absolute Claude Code executable path");
+    accessSync(claude, constants.X_OK);
+  }
   const capabilities: Capabilities = {
+    claude: claude ? models(env.WORKFLOOR_CLAUDE_MODELS) : [],
+    anthropic: env.ANTHROPIC_API_KEY ? models(env.WORKFLOOR_ANTHROPIC_MODELS) : [],
     roots: [...roots.keys()],
     cli: bin ? models(env.WORKFLOOR_CLI_MODELS) : [],
     api: env.OPENAI_API_KEY ? models(env.WORKFLOOR_API_MODELS) : [],
   };
   if (env.WORKFLOOR_PLANNER) {
-    const [engine, model, ...extra] = env.WORKFLOOR_PLANNER.split("/");
-    if (extra.length || (engine !== "cli" && engine !== "api") || !capabilities[engine].includes(model))
+    const [name, model, ...extra] = env.WORKFLOOR_PLANNER.split("/");
+    const engine = name as Provider;
+    if (extra.length || !providers.includes(engine) || !model)
       throw new Error("Planner requires an enabled engine/model");
     capabilities.planner = { engine, model };
   }
@@ -60,7 +69,15 @@ export function configuration(root: string, env: NodeJS.ProcessEnv) {
       throw Error("Use a separate absolute checkpoint directory outside the workspace.");
     capabilities.coding = true;
   }
-  return { capabilities, roots, bin, storage, key: env.OPENAI_API_KEY };
+  return {
+    capabilities,
+    roots,
+    bin,
+    claude,
+    storage,
+    key: env.OPENAI_API_KEY,
+    anthropic: env.ANTHROPIC_API_KEY,
+  };
 }
 
 type Config = ReturnType<typeof configuration>;
@@ -87,13 +104,25 @@ function answer(text: string, meter?: Meter): Result {
   return result;
 }
 
-async function requestAPI(model: string, input: string, key: string, signal: AbortSignal) {
+async function requestAPI(
+  model: string,
+  input: string,
+  key: string,
+  signal: AbortSignal,
+  effort?: Effort | null,
+) {
   const response = await fetch("https://api.openai.com/v1/responses", {
     method: "POST",
     redirect: "error",
     signal,
     headers: { "Content-Type": "application/json", Authorization: "Bearer " + key },
-    body: JSON.stringify({ model, input, store: false, max_output_tokens: 4096 }),
+    body: JSON.stringify({
+      model,
+      input,
+      reasoning: effort ? { effort } : undefined,
+      store: false,
+      max_output_tokens: 4096,
+    }),
   });
   if (!response.ok) throw new Error("OpenAI request failed (HTTP " + response.status + ").");
   const data = (await response.json()) as {
@@ -110,25 +139,87 @@ async function requestAPI(model: string, input: string, key: string, signal: Abo
   return answer(text, data.usage);
 }
 
-function requestCLI(cwd: string, bin: string, model: string, input: string, signal: AbortSignal) {
+async function messages(model: string, input: string, key: string, signal: AbortSignal) {
+  const response = await fetch("https://api.anthropic.com/v1/messages", {
+    method: "POST",
+    redirect: "error",
+    signal,
+    headers: { "content-type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01" },
+    body: JSON.stringify({ model, max_tokens: 4096, messages: [{ role: "user", content: input }] }),
+  });
+  if (!response.ok) throw Error("Anthropic request failed (HTTP " + response.status + ").");
+  const data = (await response.json()) as {
+    stop_reason: string;
+    content: { type: string; text: string }[];
+    usage?: Meter;
+  };
+  if (data.stop_reason !== "end_turn") throw Error("Incomplete message");
+  return answer(
+    data.content
+      .filter((part) => part.type === "text")
+      .map((part) => part.text)
+      .join("\n"),
+    data.usage,
+  );
+}
+
+export function cliEnvironment() {
+  return {
+    PATH: process.env.PATH,
+    HOME: process.env.HOME,
+    CODEX_HOME: process.env.CODEX_HOME,
+    NO_COLOR: "1",
+    HTTPS_PROXY: process.env.HTTPS_PROXY,
+    HTTP_PROXY: process.env.HTTP_PROXY,
+    NO_PROXY: process.env.NO_PROXY,
+    SSL_CERT_FILE: process.env.SSL_CERT_FILE,
+  };
+}
+function requestCLI(
+  cwd: string,
+  bin: string,
+  model: string,
+  input: string,
+  signal: AbortSignal,
+  claude: boolean,
+  effort?: Effort | null,
+) {
   return new Promise<Result>((resolve, reject) => {
     const child = spawn(
       bin,
-      ["exec", "--ephemeral", "--sandbox", "read-only", "--json", "--model", model, "-"],
+      claude
+        ? [
+            "--print",
+            "--output-format",
+            "json",
+            "--model",
+            model,
+            "--tools",
+            "",
+            "--strict-mcp-config",
+            "--mcp-config",
+            '{"mcpServers":{}}',
+            "--disable-slash-commands",
+            "--setting-sources",
+            "user",
+            "--no-session-persistence",
+          ]
+        : [
+            "exec",
+            "--ephemeral",
+            "--sandbox",
+            "read-only",
+            "--json",
+            "--model",
+            model,
+            ...(effort ? ["-c", 'model_reasoning_effort="' + effort + '"'] : []),
+            "-",
+          ],
       {
         cwd,
         signal,
         stdio: ["pipe", "pipe", "ignore"],
-        env: {
-          PATH: process.env.PATH,
-          HOME: process.env.HOME,
-          CODEX_HOME: process.env.CODEX_HOME,
-          NO_COLOR: "1",
-          HTTPS_PROXY: process.env.HTTPS_PROXY,
-          HTTP_PROXY: process.env.HTTP_PROXY,
-          NO_PROXY: process.env.NO_PROXY,
-          SSL_CERT_FILE: process.env.SSL_CERT_FILE,
-        },
+        env: cliEnvironment(),
       },
     );
     let buffer = "";
@@ -150,6 +241,7 @@ function requestCLI(cwd: string, bin: string, model: string, input: string, sign
       buffer += chunk;
       try {
         if (buffer.length > 1024 * 1024) throw new Error();
+        if (claude) return;
         const lines = buffer.split("\n");
         buffer = lines.pop()!;
         for (const line of lines) consume(line);
@@ -160,11 +252,24 @@ function requestCLI(cwd: string, bin: string, model: string, input: string, sign
     });
     child.once("close", (code) => {
       try {
+        if (claude) {
+          const result = JSON.parse(buffer);
+          if (code !== 0 || result.is_error || result.type !== "result" || result.subtype !== "success")
+            throw Error();
+          resolve(answer(result.result, result.usage));
+          return;
+        }
         consume(buffer);
         if (code !== 0 || !complete) throw new Error();
         resolve(answer(text, meter));
       } catch {
-        reject(new Error("Codex execution failed. Check CLI login, model and workspace."));
+        reject(
+          new Error(
+            claude
+              ? "Claude Code execution failed."
+              : "Codex execution failed. Check CLI login, model and workspace.",
+          ),
+        );
       }
     });
     child.stdin.end(input);
@@ -185,27 +290,39 @@ export async function promptJob(job: Job, config: Config, abort: AbortSignal): P
 }
 
 export async function invoke(
-  job: Pick<Job, "engine" | "model" | "workspace">,
+  job: Pick<Job, "engine" | "model" | "workspace" | "effort">,
   config: Config,
   abort: AbortSignal,
   input: string,
 ): Promise<Result> {
   const root = config.roots.get(job.workspace);
   const { engine, model } = job;
-  if (!root || !model || engine === "local" || !config.capabilities[engine].includes(model))
+  if (!root || !model || engine === "local" || !available(config.capabilities, job))
     return { status: "failed", output: "Missing approval or unavailable workspace, provider or model." };
+  const { key, anthropic } = config;
   const signal = AbortSignal.any([abort, AbortSignal.timeout(120000)]);
   try {
     const result =
       engine === "api"
-        ? await requestAPI(model, input, config.key!, signal)
-        : await requestCLI(root, config.bin!, model, input, signal);
-    if (config.key) result.output = result.output.replaceAll(config.key, "[redacted]");
+        ? await requestAPI(model, input, key!, signal, job.effort)
+        : engine === "anthropic"
+          ? await messages(model, input, anthropic!, signal)
+          : await requestCLI(
+              root,
+              engine === "claude" ? config.claude! : config.bin!,
+              model,
+              input,
+              signal,
+              engine === "claude",
+              job.effort,
+            );
+    for (const secret of [key, anthropic])
+      if (secret) result.output = result.output.replaceAll(secret, "[redacted]");
     return result;
   } catch (error) {
     const message = error instanceof Error ? error.message : "";
     const safe =
-      /^(OpenAI request failed \(HTTP \d+\)\.|Codex execution failed\. Check CLI login, model and workspace\.)$/;
+      /^((?:OpenAI|Anthropic) request failed \(HTTP \d+\)\.|Codex execution failed\. Check CLI login, model and workspace\.)$/;
     return {
       status: "failed",
       output: signal.aborted

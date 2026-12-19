@@ -3,11 +3,8 @@
 import { useEffect, useState } from "react";
 import {
   ChartColumn,
-  Check,
-  ChevronDown,
+  ArrowLeft,
   FolderKanban,
-  LayoutGrid,
-  ListTodo,
   Plus,
   Settings,
   Users,
@@ -21,6 +18,8 @@ import {
   type RunDetail,
   type Project,
 } from "@workfloor/shared";
+import { ProjectHome } from "@/components/projects";
+import { SettingsPage } from "@/components/settings";
 import { Timeline } from "@/components/activity";
 import { Chat } from "@/components/chat";
 import { Office, Avatar } from "@/components/office";
@@ -28,42 +27,50 @@ import { RunList, WorkerList, UsageView } from "@/components/lists";
 import { WorkerPanel, Projects, Team } from "@/components/manage";
 import { Composer, Inspector } from "@/components/runs";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogTitle, DialogDescription, DialogClose } from "@/components/ui/dialog";
+import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { useFloor } from "@/lib/live";
 
-const views = { Office: LayoutGrid, Runs: ListTodo, Workers: Users, Usage: ChartColumn };
-type View = keyof typeof views;
+const views = { Projects: FolderKanban, Workers: Users, Usage: ChartColumn, Settings };
+type View = keyof typeof views | "Studio" | "Runs";
 type Panel =
   | { type: "create"; runner: Runner; copy?: RunDetail }
   | { type: "worker"; worker: Worker }
   | { type: "run"; id: string }
-  | { type: "settings" | "projects" | "team" };
+  | { type: "project"; edit?: Project }
+  | { type: "team" };
 
 export default function Home() {
   const { floor, connection } = useFloor();
-  const [view, setView] = useState<View>("Office");
+  const [view, setView] = useState<View>("Projects");
   const [panel, setPanel] = useState<Panel>();
   const [projectId, setProjectId] = useState(defaultProject);
   const [selected, setSelected] = useState<Project>();
+  const [drafts, updateDraft] = useState<Record<string, string>>({});
   const [animate, setAnimate] = useState(true);
   useEffect(() => {
     const navigate = () => {
-      const hash = location.hash.slice(1);
-      setView(Object.hasOwn(views, hash) ? (hash as View) : "Office");
+      const [hash, id] = location.hash.slice(1).split("/");
+      if (id) setProjectId(id);
+      setView(
+        Object.hasOwn(views, hash) || hash === "Studio" || hash === "Runs" ? (hash as View) : "Projects",
+      );
       setPanel(undefined);
     };
+    setProjectId(localStorage.getItem("projectId") ?? defaultProject);
     navigate();
     window.addEventListener("hashchange", navigate);
-    setProjectId(localStorage.getItem("projectId") ?? defaultProject);
     const saved = localStorage.getItem("animate");
     setAnimate(saved ? saved === "true" : !matchMedia("(prefers-reduced-motion: reduce)").matches);
     return () => window.removeEventListener("hashchange", navigate);
   }, []);
+  const context = view === "Studio" || view === "Runs";
   const project =
     floor.projects.find((p) => p.id === projectId && !p.archived) ??
     (selected?.id === projectId && !floor.projects.some((p) => p.id === projectId)
       ? selected
-      : floor.projects.find((p) => p.id === defaultProject));
+      : context
+        ? undefined
+        : floor.projects.find((p) => p.id === defaultProject));
   const members = project?.team.flatMap((id) => floor.workers.filter((w) => w.name === id)) ?? [];
   const projectRuns = floor.runs.filter((r) => r.projectId === project?.id);
   const current = floor.active.filter((t) => projectRuns.some((r) => r.id === t.runId));
@@ -78,7 +85,8 @@ export default function Home() {
     activity: floor.activity.filter((a) => a.projectId === project?.id),
   };
   const inspector = (id: string) => setPanel({ type: "run", id });
-  function choose(project: Project) {
+  function choose(project: Project, open = true) {
+    if (open) location.hash = "Studio/" + project.id;
     setSelected(project);
     setProjectId(project.id);
     localStorage.setItem("projectId", project.id);
@@ -101,16 +109,17 @@ export default function Home() {
   }
   function copy(run: RunDetail) {
     const source = floor.projects.find((p) => p.id === run.projectId);
-    if (source) choose(source);
+    if (source) choose(source, false);
     setPanel({ type: "create", runner: run.runner, copy: run });
   }
-  const office = view === "Office";
+  const office = view === "Studio";
+
   const reviews = scoped.runs.filter((r) => r.status === "review");
   return (
     <>
       <header className="top">
         <div className="wrap">
-          <button className="brand" onClick={() => (location.hash = "Office")} aria-label="Workfloor home">
+          <button className="brand" onClick={() => (location.hash = "Projects")} aria-label="Workfloor home">
             <span className="mark">
               <b />
               <b />
@@ -119,12 +128,12 @@ export default function Home() {
             Workfloor
           </button>
           <nav>
-            {(Object.keys(views) as View[]).map((name) => {
+            {(Object.keys(views) as (keyof typeof views)[]).map((name) => {
               const Icon = views[name];
               return (
                 <button
                   key={name}
-                  aria-current={view === name ? "page" : undefined}
+                  aria-current={(context ? "Projects" : view) === name ? "page" : undefined}
                   onClick={() => (location.hash = name)}
                 >
                   <Icon size={17} />
@@ -137,39 +146,74 @@ export default function Home() {
             <i className={connection === "Connected" ? "online" : ""} />
             {connection}
           </span>
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label="Settings"
-            onClick={() => setPanel({ type: "settings" })}
-          >
-            <Settings />
-          </Button>
           <Avatar size={35} />
         </div>
       </header>
       <main className="wrap">
         <div className="heading">
-          <h1>{office ? "Office floor" : view}</h1>
-          <div className="flex items-center gap-2.5">
-            <Button
-              variant="outline"
-              className="project"
-              disabled={!project}
-              onClick={() => setPanel({ type: "projects" })}
-              aria-label="Projects"
-            >
-              <FolderKanban />
-              <span className="truncate">{project?.name ?? "Projects"}</span>
-              <ChevronDown />
-            </Button>
-            <Button variant="outline" disabled={!project} onClick={() => create()}>
-              <Plus strokeWidth={2.4} />
-              New run
-            </Button>
+          <div className="min-w-0">
+            {context && (
+              <button
+                aria-label={office ? "Back to projects" : "Back to studio"}
+                className="crumb"
+                onClick={() => (location.hash = office ? "Projects" : "Studio/" + projectId)}
+              >
+                <ArrowLeft size={14} />
+                {office ? "Projects" : project?.name}
+              </button>
+            )}
+            <h1 className="truncate">{office ? project?.name : view === "Runs" ? "Run history" : view}</h1>
           </div>
+          {view === "Projects" ? (
+            <Button disabled={!project} onClick={() => setPanel({ type: "project" })}>
+              <Plus />
+              New project
+            </Button>
+          ) : context ? (
+            <div className="flex gap-2">
+              {office && (
+                <Button variant="outline" onClick={() => (location.hash = "Runs/" + projectId)}>
+                  Runs
+                </Button>
+              )}
+              <Button variant="outline" disabled={!project} onClick={() => create()}>
+                New run
+              </Button>
+            </div>
+          ) : view === "Settings" ? (
+            <Button variant="outline" disabled={!project} onClick={() => project && choose(project)}>
+              Open studio
+            </Button>
+          ) : (
+            <div className="flex items-center gap-2 min-w-0">
+              <select
+                className="focus-visible:outline-primary"
+                aria-label="Filter by project"
+                value={project?.id ?? ""}
+                onChange={(e) => {
+                  const target = floor.projects.find((p) => p.id === e.target.value);
+                  if (target) choose(target, false);
+                }}
+              >
+                {floor.projects
+                  .filter((p) => !p.archived)
+                  .map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+              </select>
+              <Button variant="outline" disabled={!project} onClick={() => project && choose(project)}>
+                Open studio
+              </Button>
+            </div>
+          )}
         </div>
-        {reviews.length > 0 && (
+        {view === "Projects" && project && (
+          <ProjectHome floor={floor} open={choose} edit={(edit) => setPanel({ type: "project", edit })} />
+        )}
+        {view === "Settings" && <SettingsPage animate={animate} setAnimate={setAnimate} />}
+        {context && reviews.length > 0 && (
           <button className="review-bar" onClick={() => show(reviews[0])}>
             <MessageCircleQuestion size={18} />
             <b>{reviews.length} awaiting review</b>
@@ -180,7 +224,21 @@ export default function Home() {
         {office && project && (
           <div className="studio">
             <div className="studio-chat">
-              <Chat key={project.id} runs={scoped.runs} project={project} show={inspector} />
+              <Chat
+                message={drafts[project.id] ?? ""}
+                setMessage={(value) => updateDraft((prev) => ({ ...prev, [project.id]: value }))}
+                capabilities={
+                  floor.workers.find((w) => floor.online.includes(w.name))?.capabilities ?? {
+                    cli: [],
+                    api: [],
+                    roots: [],
+                  }
+                }
+                key={project.id}
+                runs={scoped.runs}
+                project={project}
+                show={inspector}
+              />
               <WorkerList
                 floor={scoped}
                 manage={() => setPanel({ type: "team" })}
@@ -191,7 +249,13 @@ export default function Home() {
             <div className="studio-floor">
               <Office
                 key={project.id}
-                floor={{ ...scoped, workers: [...members, ...draining] }}
+                floor={{
+                  ...scoped,
+                  workers: [...members, ...draining].map((w) => ({
+                    ...w,
+                    ...current.find((task) => task.runner === w.name)?.identity,
+                  })),
+                }}
                 select={select}
                 animate={animate}
               />
@@ -203,7 +267,7 @@ export default function Home() {
                 floor={floor}
                 projectId={project.id}
                 show={show}
-                more={() => (location.hash = "Runs")}
+                more={() => (location.hash = "Runs/" + project.id)}
                 create={() => create()}
               />
             </div>
@@ -227,7 +291,11 @@ export default function Home() {
           </div>
         ) : (
           <p className="empty">
-            {connection === "Reconnecting" ? "Waiting for the local API…" : "Connecting to the office…"}
+            {connection === "Connected"
+              ? "Project unavailable. Open Projects to choose a workspace."
+              : connection === "Reconnecting"
+                ? "Waiting for the local API…"
+                : "Connecting to the office…"}
           </p>
         )}
       </main>
@@ -249,8 +317,14 @@ export default function Home() {
           {panel?.type === "team" && project && (
             <Team project={project} floor={floor} close={() => setPanel(undefined)} />
           )}
-          {panel?.type === "projects" && project && (
-            <Projects current={project} floor={floor} choose={choose} />
+          {panel?.type === "project" && project && (
+            <Projects
+              edit={panel.edit}
+              floor={floor}
+              choose={(target) => {
+                choose(target, !panel.edit);
+              }}
+            />
           )}
           {panel?.type === "create" && project && (
             <Composer floor={scoped} project={project} runner={panel.runner} copy={panel.copy} show={show} />
@@ -264,31 +338,6 @@ export default function Home() {
               show={show}
               close={() => setPanel(undefined)}
             />
-          )}
-          {panel?.type === "settings" && (
-            <>
-              <DialogTitle>Workspace settings</DialogTitle>
-              <DialogDescription>
-                {connection} · {floor.online.length} of 4 workers online · {floor.queued} queued
-              </DialogDescription>
-              <label className="flex items-center justify-between py-2">
-                Office animations
-                <input
-                  type="checkbox"
-                  checked={animate}
-                  onChange={(e) => {
-                    setAnimate(e.target.checked);
-                    localStorage.setItem("animate", String(e.target.checked));
-                  }}
-                />
-              </label>
-              <DialogClose asChild>
-                <Button>
-                  <Check />
-                  Done
-                </Button>
-              </DialogClose>
-            </>
           )}
         </DialogContent>
       </Dialog>

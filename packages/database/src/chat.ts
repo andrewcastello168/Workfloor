@@ -6,7 +6,7 @@ import { expired } from "./queue";
 export async function availablePlanner(db: Knex) {
   const row = await db("runners")
     .whereRaw("heartbeat > " + expired)
-    .whereRaw("capabilities -> 'planner' is not null")
+    .orderBy("heartbeat", "desc")
     .first("capabilities");
   return row?.capabilities.planner as Planner | undefined;
 }
@@ -77,7 +77,7 @@ export async function nextMessage(db: Knex, planner: Planner) {
       .limit(8);
     const team = await tx("runners")
       .whereIn("name", project.team)
-      .select("displayName", "role", "engine", "model");
+      .select("displayName", "role", "engine", "model", "effort", "permissions", "avatar");
     const targets = turn.target ? [turn.target] : await activeTargets(tx, project);
     const recent = await tx("runs")
       .where({ projectId: project.id, status: "completed" })

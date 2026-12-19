@@ -1,4 +1,6 @@
+import { request } from "node:http";
 import {
+  ServiceUnavailableException,
   BadRequestException,
   Body,
   Catch,
@@ -19,6 +21,9 @@ import {
 } from "@nestjs/common";
 import {
   connect,
+  controlPath,
+  refineWorker,
+  configureProfile,
   archiveProject,
   createRun,
   changeTeam,
@@ -35,6 +40,9 @@ import {
 } from "@workfloor/database";
 import {
   intervention,
+  setupInput,
+  refineInput,
+  available,
   projectInput,
   runInput,
   taskInput,
@@ -86,6 +94,54 @@ export class Workflows {
     return this.store.db;
   }
 
+  @Get("setup")
+  setup() {
+    return this.control();
+  }
+  @Post("setup")
+  configureRuntime(@Body() body: unknown) {
+    return this.control(parse(setupInput, body));
+  }
+  private async control(body?: unknown) {
+    try {
+      return await new Promise((resolve, reject) => {
+        const req = request(
+          { socketPath: controlPath(), method: body ? "POST" : "GET", path: "/", timeout: 20000 },
+          (res) => {
+            let raw = "";
+            res
+              .setEncoding("utf8")
+              .on("data", (chunk) => {
+                raw += chunk;
+              })
+              .on("error", reject)
+              .on("end", () => {
+                if (res.statusCode !== 200)
+                  return reject(
+                    new BadRequestException(
+                      "Could not verify the connection or model. Check access and retry.",
+                    ),
+                  );
+                try {
+                  resolve(JSON.parse(raw));
+                } catch {
+                  reject(Error());
+                }
+              });
+          },
+        );
+        req.on("timeout", () => req.destroy(Error())).on("error", reject);
+        req.end(body ? JSON.stringify(body) : undefined);
+      });
+    } catch (error) {
+      if (error instanceof BadRequestException) throw error;
+      throw new ServiceUnavailableException("Start the local runner to manage connections.");
+    }
+  }
+  @Post("projects/:id/refine-worker")
+  refine(@Param("id", ParseUUIDPipe) id: string, @Body() body: unknown) {
+    return refineWorker(this.db, id, parse(refineInput, body));
+  }
   @Get("health")
   async health() {
     await this.db("runs").first("id");
@@ -129,7 +185,18 @@ export class Workflows {
   async worker(@Param("name") name: Runner) {
     const worker = await this.db("runners")
       .where({ name })
-      .first("name", "role", "displayName", "avatar", "engine", "model", "instructions", "capabilities");
+      .first(
+        "name",
+        "role",
+        "displayName",
+        "avatar",
+        "engine",
+        "model",
+        "effort",
+        "permissions",
+        "instructions",
+        "capabilities",
+      );
     if (!worker) throw new NotFoundException();
     return worker;
   }
@@ -138,10 +205,17 @@ export class Workflows {
   async configure(@Param("name") name: Runner, @Body() body: unknown) {
     const config = parse(workerInput, body);
     const worker = await this.worker(name);
-    if (config.engine !== "local" && !worker.capabilities[config.engine].includes(config.model)) {
+    if (
+      !available(worker.capabilities, config) ||
+      (config.engine !== "local" &&
+        !(await this.db("runners")
+          .where({ name })
+          .whereRaw("heartbeat > now() - interval '15 seconds'")
+          .first()))
+    ) {
       throw new ConflictException("This model is unavailable. Check the local runner configuration.");
     }
-    await unique(this.db("runners").where({ name }).update(config));
+    await configureProfile(this.db, name, config);
     return this.worker(name);
   }
 

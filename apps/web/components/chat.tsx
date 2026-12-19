@@ -1,18 +1,39 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowUp, Sparkles } from "lucide-react";
-import { isFinished, type Run, engines, type Conversation, type Project } from "@workfloor/shared";
+import {
+  isFinished,
+  type Run,
+  engines,
+  type Capabilities,
+  type Conversation,
+  type Project,
+} from "@workfloor/shared";
 import { useQuery, useAction } from "@/lib/query";
 import { api } from "@/lib/live";
 import { PlanCard } from "./proposal";
 import { Button } from "./ui/button";
 
-export function Chat({ project, runs, show }: { project: Project; runs: Run[]; show: (id: string) => void }) {
+export function Chat({
+  project,
+  runs,
+  show,
+  capabilities,
+  message,
+  setMessage,
+}: {
+  message: string;
+  setMessage: (s: string) => void;
+  capabilities: Capabilities;
+  project: Project;
+  runs: Run[];
+  show: (id: string) => void;
+}) {
   const active = runs.filter((r) => !isFinished(r.status));
   const path = "projects/" + project.id + "/chat";
   const [version, refresh] = useState(0);
   const { data, error } = useQuery<Conversation>(path, version);
   const action = useAction();
-  const [message, setMessage] = useState("");
+
   const transcript = useRef<HTMLDivElement>(null);
   const pending = useRef<HTMLElement>(null);
   const planner = data?.planner;
@@ -40,7 +61,7 @@ export function Chat({ project, runs, show }: { project: Project; runs: Run[]; s
           {planner ? engines[planner.engine] + " · " + planner.model : "Local checks"}
         </small>
       </div>
-      {planner && !last && (
+      {!last && (
         <div className="welcome">
           <h2>What would you like to build?</h2>
           <p>Describe your goal. Review the team and tasks before any work starts.</p>
@@ -60,6 +81,8 @@ export function Chat({ project, runs, show }: { project: Project; runs: Run[]; s
             </p>
             <PlanCard
               turn={turn}
+              capabilities={capabilities}
+              after={last!.id}
               project={project}
               latest={card?.id === turn.id}
               refresh={() => refresh((v) => v + 1)}
@@ -85,52 +108,56 @@ export function Chat({ project, runs, show }: { project: Project; runs: Run[]; s
           Back to proposal · {pendingTitle}
         </button>
       )}
-      {planner ? (
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (!message.trim() || waiting) return;
-            void action.submit(async () => {
-              await api(path, { ...planner, message, after: last?.id ?? 0 });
-              setMessage("");
-              refresh((v) => v + 1);
-            });
-          }}
-        >
-          {active.length > 0 && (
-            <small className="mt-2 block">
-              {active.length === 1 ? (
-                <>
-                  Active ·{" "}
-                  <button
-                    type="button"
-                    className="text-primary hover:underline"
-                    onClick={() => show(active[0].id)}
-                  >
-                    {active[0].title}
-                  </button>
-                </>
-              ) : (
-                <>{active.length} active runs · Mention a name if needed</>
-              )}
-            </small>
-          )}
-          <div className="write">
-            <textarea
-              aria-label="Message planner"
-              placeholder={active.length ? "Ask a question or suggest a change…" : "What should we work on?"}
-              rows={1}
-              maxLength={6000}
-              disabled={action.busy}
-              value={message}
-              onChange={(e) => setMessage(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                  e.preventDefault();
-                  e.currentTarget.form?.requestSubmit();
-                }
-              }}
-            />
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!planner) {
+            location.hash = "Settings";
+            return;
+          }
+          if (!message.trim() || waiting) return;
+          void action.submit(async () => {
+            await api(path, { ...planner, message, after: last?.id ?? 0 });
+            setMessage("");
+            refresh((v) => v + 1);
+          });
+        }}
+      >
+        {active.length > 0 && (
+          <small className="mt-2 block">
+            {active.length === 1 ? (
+              <>
+                Active ·{" "}
+                <button
+                  type="button"
+                  className="text-primary hover:underline"
+                  onClick={() => show(active[0].id)}
+                >
+                  {active[0].title}
+                </button>
+              </>
+            ) : (
+              <>{active.length} active runs · Mention a name if needed</>
+            )}
+          </small>
+        )}
+        <div className="write">
+          <textarea
+            aria-label="Message planner"
+            placeholder={active.length ? "Ask a question or suggest a change…" : "What should we work on?"}
+            rows={1}
+            maxLength={6000}
+            disabled={action.busy}
+            value={message}
+            onChange={(e) => setMessage(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                e.currentTarget.form?.requestSubmit();
+              }
+            }}
+          />
+          {planner && (
             <Button
               aria-label="Send message"
               disabled={!message.trim() || !!waiting || action.busy}
@@ -138,21 +165,22 @@ export function Chat({ project, runs, show }: { project: Project; runs: Run[]; s
             >
               <ArrowUp />
             </Button>
-          </div>
+          )}
+        </div>
+        {planner ? (
           <small>
             Sending shares recent chat, team and run summaries with the provider.{" "}
             {planner.engine === "cli" && "Codex may read workspace files. "}Charges may apply.
           </small>
-        </form>
-      ) : (
-        <details>
-          <summary>{data ? "Connect a planner to start a conversation" : "Checking the runner…"}</summary>
-          <p>
-            Set WORKFLOOR_PLANNER to cli/model or api/model on the runner using an enabled model, then restart
-            it. You can use New run for local checks anytime.
-          </p>
-        </details>
-      )}
+        ) : (
+          <div className="mt-3 grid gap-2">
+            <Button disabled={!data}>Connect a planner</Button>
+            <small>
+              Your draft stays in this tab while you connect a model. Use New run for local checks.
+            </small>
+          </div>
+        )}
+      </form>
       {(action.error || error) && <p role="alert">{action.error || error}</p>}
     </section>
   );

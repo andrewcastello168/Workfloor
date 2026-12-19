@@ -32,6 +32,7 @@ const fields = [
   "runId",
   "step",
   "runner",
+  "identity",
   "title",
   "kind",
   "engine",
@@ -51,7 +52,17 @@ export async function snapshot(db: Knex) {
     async (tx) => {
       const workers = await tx("runners")
         .orderBy("name")
-        .select("name", "displayName", "avatar", "role", "engine", "model", "capabilities");
+        .select(
+          "name",
+          "displayName",
+          "avatar",
+          "role",
+          "engine",
+          "model",
+          "permissions",
+          "effort",
+          "capabilities",
+        );
       const projects = await tx("projects").orderBy("createdAt");
       const online = await tx("runners")
         .whereRaw("heartbeat > " + expired)
@@ -80,4 +91,24 @@ export async function snapshot(db: Knex) {
     },
     { isolationLevel: "repeatable read", readOnly: true },
   );
+}
+
+// The local API and runner use a private socket. No API credential is written
+// to PostgreSQL or sent to other processes over the floor event stream.
+import { mkdirSync, lstatSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { tmpdir } from "node:os";
+export function controlPath() {
+  const uid = process.getuid?.();
+  if (uid === undefined) throw Error("Local settings require a POSIX runner.");
+  const dir = path.join(tmpdir(), "workfloor-" + uid);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const stat = lstatSync(dir);
+  if (!stat.isDirectory() || stat.uid !== uid || stat.mode & 0o077)
+    throw Error("Unsafe runner settings directory");
+  const id = createHash("sha256")
+    .update(process.env.DATABASE_URL ?? "default")
+    .digest("hex")
+    .slice(0, 24);
+  return path.join(dir, id + ".sock");
 }

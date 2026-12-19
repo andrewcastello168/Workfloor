@@ -1,6 +1,15 @@
 #!/usr/bin/env node
 // Deterministic CLI contract test. No model or network.
 import { readFileSync } from "node:fs";
+if (process.argv[2] === "login" && process.argv[3] === "status") process.exit(0);
+if (process.argv[2] === "debug") {
+  console.log(
+    JSON.stringify({
+      models: process.env.WF_FIXTURE_MODELS?.split(",").map((slug) => ({ slug, visibility: "list" })) ?? [],
+    }),
+  );
+  process.exit(0);
+}
 const raw = readFileSync(0, "utf8");
 const request = JSON.parse(raw.trim().split("\n").at(-1)!);
 
@@ -36,6 +45,7 @@ function respond() {
                 instructions: "",
                 engine: "cli",
                 model: request.models.cli[0],
+                permissions: { checks: false, edits: true },
               },
             ],
             steps: [
