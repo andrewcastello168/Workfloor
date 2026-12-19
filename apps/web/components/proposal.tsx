@@ -121,8 +121,10 @@ export function PlanCard({
               {previous && !previous.team.some((x) => x.displayName === w.displayName) ? " (new)" : ""} ·{" "}
               {w.role}
               <small className="block">
-                {engines[w.engine]} {w.model}{" "}
-                {w.engine !== "local" && " · " + (w.effort ?? "Default reasoning")}
+                {w.engine === "custom" && capabilities.gateway
+                  ? capabilities.gateway.name + " · " + capabilities.gateway.base
+                  : engines[w.engine]}{" "}
+                {w.model} {w.engine !== "local" && " · " + (w.effort ?? "Default reasoning")}
               </small>
               <small className="block">
                 {w.permissions?.checks === false ? "Inspection only" : "Checks allowed"}

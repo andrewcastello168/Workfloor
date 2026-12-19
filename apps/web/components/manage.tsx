@@ -242,7 +242,7 @@ export function Customize({
         >
           {Object.entries(engines).map(([key, label]) => (
             <option key={key} value={key}>
-              {label}
+              {key === "custom" && capabilities.gateway ? capabilities.gateway.name + " · Custom API" : label}
             </option>
           ))}
         </select>

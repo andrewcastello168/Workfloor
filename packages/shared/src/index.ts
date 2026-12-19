@@ -18,6 +18,7 @@ export const engines = {
   api: "OpenAI API",
   claude: "Claude Code",
   anthropic: "Anthropic API",
+  custom: "Custom API",
 };
 export type Engine = keyof typeof engines;
 export const finished = ["completed", "cancelled", "failed"] as const;
@@ -41,11 +42,24 @@ const text = z
   .refine((value) => !value.includes("\0"));
 const title = text.min(1).max(80);
 export const runner = z.union([z.enum(runners), z.uuid()]);
-export const providers = ["cli", "api", "claude", "anthropic"] as const;
+export const providers = ["cli", "api", "claude", "anthropic", "custom"] as const;
 export type Provider = (typeof providers)[number];
 export const effortSchema = z.enum(["minimal", "low", "medium", "high", "xhigh", "max", "ultra"]);
 export type Effort = z.infer<typeof effortSchema>;
-export const model = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/);
+export const model = z
+  .string()
+  .max(160)
+  .regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]*(?:[/:][a-zA-Z0-9][a-zA-Z0-9._-]*)*$/);
+export const gatewayInfo = z.strictObject({
+  name: text.min(1).max(40),
+  base: z
+    .string()
+    .trim()
+    .max(256)
+    .regex(/^https:\/\/[a-zA-Z0-9.-]+(?:\/[a-zA-Z0-9_-][a-zA-Z0-9._~-]*)*\/?$/)
+    .transform((v) => v.replace(/\/$/, "")),
+});
+export type GatewayInfo = z.infer<typeof gatewayInfo>;
 export const workerInput = z
   .strictObject({
     displayName: text.min(1).max(18),
@@ -72,6 +86,8 @@ export interface Capabilities {
   api: string[];
   claude?: string[];
   anthropic?: string[];
+  custom?: string[];
+  gateway?: GatewayInfo;
   efforts?: Record<string, Effort[]>;
   repositories?: string[];
   roots: string[];
@@ -399,19 +415,21 @@ export type Setup = {
   connections: Record<Provider, Connection>;
   capabilities: Capabilities;
 };
+const sessionKey = z
+  .string()
+  .trim()
+  .min(8)
+  .max(1024)
+  .regex(/^[!-~]+$/);
 export const setupInput = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("refresh") }),
   z.strictObject({
     action: z.literal("connect"),
     engine: z.enum(["api", "anthropic"]),
-    key: z
-      .string()
-      .trim()
-      .min(8)
-      .max(1024)
-      .regex(/^[!-~]+$/),
+    key: sessionKey,
   }),
-  z.strictObject({ action: z.literal("forget"), engine: z.enum(["api", "anthropic"]) }),
+  z.strictObject({ action: z.literal("gateway"), gateway: gatewayInfo, key: sessionKey }),
+  z.strictObject({ action: z.literal("forget"), engine: z.enum(["api", "anthropic", "custom"]) }),
   z.strictObject({ action: z.enum(["enable", "disable"]), engine: z.enum(providers), model }),
   z.strictObject({
     action: z.literal("planner"),

@@ -12,17 +12,23 @@ import {
   model,
   setupInput,
   type Connection,
+  type Capabilities,
   type Provider,
   type Planner,
   type Setup,
   type SetupInput,
   type Effort,
 } from "@workfloor/shared";
+import { discoverGateway, endpoint } from "./gateway";
 import { cliEnvironment, models, type configuration } from "./providers";
 
 type Config = ReturnType<typeof configuration>;
 type DB = ReturnType<typeof connect>;
-type Preferences = { planner?: Planner | null; enabled?: Partial<Record<Provider, string[]>> };
+type Preferences = {
+  gateway?: Capabilities["gateway"];
+  planner?: Planner | null;
+  enabled?: Partial<Record<Provider, string[]>>;
+};
 const run = promisify(execFile);
 
 function installed(name: string, roots: Map<string, string>) {
@@ -97,7 +103,7 @@ async function probe(
   return { source: "cli", status: "ready", catalog: names };
 }
 
-export async function settings(db: DB, config: Config, env: NodeJS.ProcessEnv) {
+export async function settings(db: DB, config: Config, env: NodeJS.ProcessEnv, discover = discoverGateway) {
   const saved: Preferences = (await db("preferences").where({ id: 1 }).first())?.settings ?? {};
   const planned = config.capabilities.planner;
   const caps = config.capabilities;
@@ -106,6 +112,7 @@ export async function settings(db: DB, config: Config, env: NodeJS.ProcessEnv) {
     api: models(env.WORKFLOOR_API_MODELS),
     claude: models(env.WORKFLOOR_CLAUDE_MODELS),
     anthropic: models(env.WORKFLOOR_ANTHROPIC_MODELS),
+    custom: [] as string[],
   };
   const connections = {} as Setup["connections"];
   const session: Partial<Record<"api" | "anthropic", string>> = {};
@@ -116,6 +123,7 @@ export async function settings(db: DB, config: Config, env: NodeJS.ProcessEnv) {
     if (id.startsWith("api/") && Array.isArray(list)) efforts[id] = list.map((v) => effortSchema.parse(v));
   }
   caps.efforts = efforts;
+  caps.gateway = saved.gateway;
   function publish() {
     for (const engine of providers) {
       const connection = connections[engine];
@@ -144,6 +152,22 @@ export async function settings(db: DB, config: Config, env: NodeJS.ProcessEnv) {
           connections[engine] = await probe(engine, engine === "cli" ? config.bin : config.claude, efforts);
           return;
         }
+        if (engine === "custom") {
+          if (!config.gateway) {
+            connections.custom = { status: "unconfigured", catalog: [] };
+            return;
+          }
+          try {
+            connections.custom = {
+              source: "session",
+              status: "ready",
+              catalog: await discover(config.gateway),
+            };
+          } catch {
+            connections.custom = { source: "session", status: "unavailable", catalog: [] };
+          }
+          return;
+        }
         const key = session[engine] ?? (engine === "api" ? env.OPENAI_API_KEY : env.ANTHROPIC_API_KEY);
         if (engine === "api") config.key = key;
         else config.anthropic = key;
@@ -168,7 +192,19 @@ export async function settings(db: DB, config: Config, env: NodeJS.ProcessEnv) {
       if (busy) throw Error("Busy");
       busy = true;
       try {
-        if (command.action === "connect") {
+        if (command.action === "gateway") {
+          const info = endpoint(command.gateway);
+          // An approved task must never silently move to a different host.
+          if (saved.gateway && saved.gateway.base !== info.base) throw Error("Different endpoint");
+          const gateway = { ...info, key: command.key };
+          const catalog = await discover(gateway);
+          const next = { ...saved, gateway: info };
+          await db("preferences").insert({ id: 1, settings: next }).onConflict("id").merge();
+          saved.gateway = info;
+          caps.gateway = info;
+          config.gateway = gateway;
+          connections.custom = { source: "session", status: "ready", catalog };
+        } else if (command.action === "connect") {
           const { engine, key } = command;
           const names = await catalog(engine, key);
           session[engine] = key;
@@ -176,7 +212,10 @@ export async function settings(db: DB, config: Config, env: NodeJS.ProcessEnv) {
           else config.anthropic = key;
           connections[engine] = { status: "ready", catalog: names, source: "session" };
         } else if (command.action === "forget") {
-          delete session[command.engine];
+          if (command.engine === "custom") {
+            config.gateway = undefined;
+            caps.custom = [];
+          } else delete session[command.engine];
           await refresh();
         } else if (command.action === "refresh") {
           await refresh();
@@ -198,7 +237,7 @@ export async function settings(db: DB, config: Config, env: NodeJS.ProcessEnv) {
             info.status !== "ready" ||
             info.restricted ||
             (!info.catalog.includes(id) &&
-              (info.catalog.length || engine === "api" || engine === "anthropic"))
+              (info.catalog.length || engine === "api" || engine === "anthropic" || engine === "custom"))
           )
             throw Error("Unsupported model");
           saved.enabled ??= {};

@@ -2,7 +2,15 @@ import { spawn } from "node:child_process";
 import { accessSync, constants, realpathSync, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import type { Job, Result } from "@workfloor/database";
-import { available, providers, type Effort, type Capabilities, type Provider } from "@workfloor/shared";
+import { chatCompletion, type Gateway } from "./gateway";
+import {
+  available,
+  model as modelId,
+  providers,
+  type Effort,
+  type Capabilities,
+  type Provider,
+} from "@workfloor/shared";
 
 export function models(list: string | undefined) {
   const names =
@@ -50,9 +58,10 @@ export function configuration(root: string, env: NodeJS.ProcessEnv) {
     api: env.OPENAI_API_KEY ? models(env.WORKFLOOR_API_MODELS) : [],
   };
   if (env.WORKFLOOR_PLANNER) {
-    const [name, model, ...extra] = env.WORKFLOOR_PLANNER.split("/");
+    const [name, ...parts] = env.WORKFLOOR_PLANNER.split("/");
+    const model = parts.join("/");
     const engine = name as Provider;
-    if (extra.length || !providers.includes(engine) || !model)
+    if (!providers.includes(engine) || !modelId.safeParse(model).success)
       throw new Error("Planner requires an enabled engine/model");
     capabilities.planner = { engine, model };
   }
@@ -77,6 +86,7 @@ export function configuration(root: string, env: NodeJS.ProcessEnv) {
     storage,
     key: env.OPENAI_API_KEY,
     anthropic: env.ANTHROPIC_API_KEY,
+    gateway: undefined as Gateway | undefined,
   };
 }
 
@@ -299,24 +309,26 @@ export async function invoke(
   const { engine, model } = job;
   if (!root || !model || engine === "local" || !available(config.capabilities, job))
     return { status: "failed", output: "Missing approval or unavailable workspace, provider or model." };
-  const { key, anthropic } = config;
+  const { key, anthropic, gateway } = config;
   const signal = AbortSignal.any([abort, AbortSignal.timeout(120000)]);
   try {
     const result =
-      engine === "api"
-        ? await requestAPI(model, input, key!, signal, job.effort)
-        : engine === "anthropic"
-          ? await messages(model, input, anthropic!, signal)
-          : await requestCLI(
-              root,
-              engine === "claude" ? config.claude! : config.bin!,
-              model,
-              input,
-              signal,
-              engine === "claude",
-              job.effort,
-            );
-    for (const secret of [key, anthropic])
+      engine === "custom"
+        ? await chatCompletion(gateway!, model, input, signal).then(({ text, meter }) => answer(text, meter))
+        : engine === "api"
+          ? await requestAPI(model, input, key!, signal, job.effort)
+          : engine === "anthropic"
+            ? await messages(model, input, anthropic!, signal)
+            : await requestCLI(
+                root,
+                engine === "claude" ? config.claude! : config.bin!,
+                model,
+                input,
+                signal,
+                engine === "claude",
+                job.effort,
+              );
+    for (const secret of [key, anthropic, gateway?.key])
       if (secret) result.output = result.output.replaceAll(secret, "[redacted]");
     return result;
   } catch (error) {

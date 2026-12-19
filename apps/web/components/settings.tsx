@@ -26,18 +26,21 @@ function Source({
 }) {
   const cli = engine === "cli" || engine === "claude";
   const connection = state.connections[engine];
+  const custom = engine === "custom";
+  const info = state.capabilities.gateway;
   const enabled = state.capabilities[engine] ?? [];
   const planner = state.capabilities.planner;
   const ready = connection.status === "ready";
   const options = connection.catalog.filter((id) => !enabled.includes(id));
   const manual = cli && !connection.catalog.length;
   return (
-    <section className="card p-5 space-y-3">
+    <section className={"card p-5 space-y-3" + (custom ? " gateway" : "")}>
       <div className="flex items-center gap-2">
         {cli ? <Terminal size={19} /> : <KeyRound size={18} />}
-        <h2>{engines[engine]}</h2>
+        <h2>{custom ? (info?.name ?? "Custom API") : engines[engine]}</h2>
         <span className="ml-auto text-xs">
-          <i className={ready ? "online" : ""} /> {labels[connection.status]}
+          <i className={ready ? "online" : ""} />{" "}
+          {custom && ready ? "Catalog loaded" : labels[connection.status]}
         </span>
       </div>
       {cli && !ready && (
@@ -46,7 +49,15 @@ function Source({
           <code>{engine === "cli" ? "codex login" : "claude auth login"}</code> and refresh.
         </p>
       )}
-      {(engine === "api" || engine === "anthropic") &&
+      {custom && (
+        <p>
+          OpenAI-compatible Chat Completions ·{" "}
+          {info
+            ? info.base
+            : "Use a trusted provider’s HTTPS base URL including the API version. Only use a key issued for that address."}
+        </p>
+      )}
+      {(engine === "api" || engine === "anthropic" || engine === "custom") &&
         (connection.source === "session" ? (
           <div className="flex justify-between items-center gap-2">
             <p>Key in runner memory</p>
@@ -63,14 +74,48 @@ function Source({
           <p>Key supplied by the runner environment. {ready ? "" : "Check the key and model-list access."}</p>
         ) : (
           <form
-            className="connect-row"
+            className={custom ? "gateway-form" : "connect-row"}
             onSubmit={(e) => {
               e.preventDefault();
-              const key = String(new FormData(e.currentTarget).get("key"));
-              e.currentTarget.reset();
-              save({ action: "connect", engine, key });
+              const fields = new FormData(e.currentTarget);
+              const key = String(fields.get("key"));
+              (e.currentTarget.elements.namedItem("key") as HTMLInputElement).value = "";
+              if (engine === "custom")
+                save({
+                  action: "gateway",
+                  key,
+                  gateway: info ?? {
+                    name: String(fields.get("name")).trim(),
+                    base: String(fields.get("base")).trim(),
+                  },
+                });
+              else save({ action: "connect", engine, key });
             }}
           >
+            {custom && !info && (
+              <>
+                <label>
+                  Provider name
+                  <input name="name" placeholder="e.g. InferHub" required maxLength={40} />
+                </label>
+                <label>
+                  API base URL
+                  <input
+                    name="base"
+                    placeholder="https://provider.example/v1"
+                    type="url"
+                    required
+                    maxLength={256}
+                    autoCapitalize="none"
+                    autoComplete="off"
+                  />
+                </label>
+                <p>
+                  Check the address carefully. The first successful catalog check binds this database to one
+                  endpoint. Keep secrets out of the name and URL.
+                </p>
+              </>
+            )}
             <label>
               Session API key
               <input
@@ -147,9 +192,11 @@ function Source({
               <p>
                 {manual
                   ? "This CLI has no available catalog. Confirm the model ID with your account."
-                  : engine === "api"
-                    ? "Only enable text models compatible with the Responses API. Catalog access alone does not confirm compatibility."
-                    : "Enable models you have access to. No test inference is sent."}
+                  : custom
+                    ? "Enable only text models that support Chat Completions. A catalog listing alone cannot verify inference access."
+                    : engine === "api"
+                      ? "Only enable text models compatible with the Responses API. Catalog access alone does not confirm compatibility."
+                      : "Enable models you have access to. No test inference is sent."}
               </p>
             </form>
           ) : !enabled.length ? (
@@ -200,7 +247,8 @@ export function SettingsPage({
             disabled={action.busy}
             value={planner ? planner.engine + "/" + planner.model : ""}
             onChange={(e) => {
-              const [engine, model] = e.target.value.split("/");
+              const [engine, ...path] = e.target.value.split("/");
+              const model = path.join("/");
               save({ action: "planner", planner: engine ? { engine: engine as Provider, model } : null });
             }}
           >
@@ -208,7 +256,7 @@ export function SettingsPage({
             {providers.map((engine) =>
               (data.capabilities[engine] ?? []).map((id) => (
                 <option key={engine + "/" + id} value={engine + "/" + id}>
-                  {engines[engine]} · {id}
+                  {engine === "custom" ? data.capabilities.gateway?.name : engines[engine]} · {id}
                 </option>
               )),
             )}
