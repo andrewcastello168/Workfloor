@@ -21,6 +21,7 @@ import {
   type RunDetail,
   type Project,
 } from "@workfloor/shared";
+import { Timeline } from "@/components/activity";
 import { Chat } from "@/components/chat";
 import { Office, Avatar } from "@/components/office";
 import { RunList, WorkerList, UsageView } from "@/components/lists";
@@ -64,7 +65,19 @@ export default function Home() {
       ? selected
       : floor.projects.find((p) => p.id === defaultProject));
   const members = project?.team.flatMap((id) => floor.workers.filter((w) => w.name === id)) ?? [];
-  const scoped = { ...floor, workers: members, runs: floor.runs.filter((r) => r.projectId === project?.id) };
+  const projectRuns = floor.runs.filter((r) => r.projectId === project?.id);
+  const current = floor.active.filter((t) => projectRuns.some((r) => r.id === t.runId));
+  const draining = floor.workers.filter(
+    (w) => !project?.team.includes(w.name) && current.some((t) => t.runner === w.name),
+  );
+  const scoped = {
+    ...floor,
+    workers: members,
+    runs: projectRuns,
+    active: current,
+    activity: floor.activity.filter((a) => a.projectId === project?.id),
+  };
+  const inspector = (id: string) => setPanel({ type: "run", id });
   function choose(project: Project) {
     setSelected(project);
     setProjectId(project.id);
@@ -165,33 +178,50 @@ export default function Home() {
           </button>
         )}
         {office && project && (
-          <Chat
-            key={project.id}
-            runs={scoped.runs}
-            project={project}
-            show={(id) => setPanel({ type: "run", id })}
-          />
+          <div className="studio">
+            <div className="studio-chat">
+              <Chat key={project.id} runs={scoped.runs} project={project} show={inspector} />
+              <WorkerList
+                floor={scoped}
+                manage={() => setPanel({ type: "team" })}
+                select={select}
+                more={() => (location.hash = "Workers")}
+              />
+            </div>
+            <div className="studio-floor">
+              <Office
+                key={project.id}
+                floor={{ ...scoped, workers: [...members, ...draining] }}
+                select={select}
+                animate={animate}
+              />
+              <Timeline key={project.id} floor={scoped} animate={animate} show={inspector} />
+            </div>
+            <div className="studio-runs">
+              <RunList
+                key={project.id}
+                floor={floor}
+                projectId={project.id}
+                show={show}
+                more={() => (location.hash = "Runs")}
+                create={() => create()}
+              />
+            </div>
+          </div>
         )}
-        {office && <Office floor={scoped} select={select} animate={animate} />}
         {project ? (
-          <div className={office ? "cards" : ""}>
-            {(office || view === "Runs") && (
+          <div>
+            {view === "Runs" && (
               <RunList
                 key={project.id + view}
                 floor={floor}
                 projectId={project.id}
                 show={show}
-                more={office ? () => (location.hash = "Runs") : undefined}
                 create={() => create()}
               />
             )}
-            {(office || view === "Workers") && (
-              <WorkerList
-                floor={scoped}
-                manage={() => setPanel({ type: "team" })}
-                select={select}
-                more={office ? () => (location.hash = "Workers") : undefined}
-              />
+            {view === "Workers" && (
+              <WorkerList floor={scoped} manage={() => setPanel({ type: "team" })} select={select} />
             )}
             {view === "Usage" && <UsageView floor={floor} projectId={project.id} />}
           </div>

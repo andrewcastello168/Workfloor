@@ -73,6 +73,7 @@ export async function snapshot(db: Knex) {
         recent,
         queued: pending.filter((run) => run.status === "queued").length,
         workers,
+        activity: await tx("activity").orderBy("id", "desc").limit(128),
         projects,
         runs: [...pending, ...done],
       };

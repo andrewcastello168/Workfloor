@@ -193,6 +193,11 @@ test("add a project worker, execute a check and retire the membership", async ({
   await page.getByLabel("Name", { exact: true }).fill(name);
   await page.getByLabel("Role", { exact: true }).fill("Release engineer");
   await button("Create worker").click();
+  await expect(page.getByRole("button", { name: new RegExp(name) })).toBeVisible();
+  await button("Office").click();
+  await button("Next room").click();
+  await expect(page.locator(".nametag")).toContainText(name);
+  await button("Workers").click();
   await page.getByRole("button", { name: new RegExp(name) }).click();
   await button("New run for " + name).click();
   await button("Start run").click();

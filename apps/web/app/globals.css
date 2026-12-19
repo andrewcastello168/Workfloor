@@ -283,3 +283,45 @@ textarea {display:block; border:1px solid #dcdee7; border-radius:9px; margin-top
 .plan li small{display:block;margin-top:3px}
 .plan .actions button{padding-inline:12px}
 .thread button{white-space:normal;height:auto;min-height:36px;overflow-wrap:anywhere}
+
+.studio{display:grid;grid-template-columns:minmax(0,2fr) minmax(366px,1fr);align-items:start;grid-template-rows:auto 1fr;gap:20px}
+.studio-chat{grid-column:2;grid-row:1/3;min-width:0}
+.studio-floor{grid-column:1;grid-row:1}
+.studio-runs{grid-column:1;grid-row:2}
+.studio .conversation{border-top:3px solid #8767ff}
+.conversation .welcome{padding:17px 0 6px}
+.welcome h2{font-size:20px;letter-spacing:-.7px;margin-bottom:5px}
+.welcome p{color:#636578;line-height:1.6}
+.thread{max-height:min(49vh,500px)}
+.conversation .thread article{font-size:13px}
+.thread article+article{border-top:1px solid #efeff5}
+.conversation small{overflow-wrap:anywhere}
+.studio-chat .runner-row{min-height:63px}
+.studio-chat .runner-state{white-space:nowrap}
+.studio .conversation:has(.thread article) + .card{display:none}
+.activity{margin-top:12px;padding:13px 17px;color:#5b5c72;font-size:13px}
+.activity svg{flex-shrink:0}
+.activity strong{color:#34354c}
+.rooms{display:flex;gap:4px;align-items:center;position:absolute;top:10px;left:50%;transform:translateX(-50%);background:#fffffff5;border-radius:20px;font-size:12px;box-shadow:0 2px 5px #22124622}
+.rooms button{display:grid;place-items:center;width:33px;height:33px}
+.studio .task-row time{width:15%}
+@media(prefers-reduced-motion:no-preference){
+ @keyframes appear{from{opacity:.1;translate:0 4px}}
+ .activity-summary,.thread article:last-child{animation:appear .24s ease-out}
+}
+@media(min-width:1001px) and (max-width:1310px){.studio-runs time{display:none}.studio-runs .assignee{width:21%}}
+@media(max-width:1000px){
+ .studio{display:flex;flex-direction:column;gap:16px}
+ .studio>*{width:100%}
+ .studio-chat>.card:last-child{display:none}
+ .studio .conversation{margin-bottom:0}
+ .thread{max-height:38vh}
+ .activity{font-size:12px;padding:11px}
+}
+@media(max-width:460px){.studio .task-row{gap:6px}.plan{padding:12px}}
+
+.plan .actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+.plan .actions button:last-child{grid-column:1/-1}
+.plan .actions button{padding:7px;font-size:13px}
+.plan .actions button:first-child{color:#65687c}
+@media(max-width:350px){.plan .actions{grid-template-columns:1fr}}
