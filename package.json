@@ -1,0 +1,31 @@
+{
+  "name": "workfloor",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "pnpm@11.25.0",
+  "engines": {
+    "node": "24.x"
+  },
+  "scripts": {
+    "db:up": "docker compose up -d --wait",
+    "db:down": "docker compose down",
+    "db:migrate": "turbo run build --filter=@workfloor/database && pnpm --filter @workfloor/database migrate",
+    "db:rollback": "turbo run build --filter=@workfloor/database && pnpm --filter @workfloor/database rollback",
+    "db:seed": "turbo run build --filter=@workfloor/database && pnpm --filter @workfloor/database seed",
+    "dev": "turbo run dev",
+    "build": "turbo run build",
+    "typecheck": "turbo run typecheck && tsc -p tsconfig.tests.json --noEmit",
+    "test": "turbo run test",
+    "test:integration": "turbo run build --filter=@workfloor/database && tsx --test tests/integration.test.ts",
+    "test:e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.56.1",
+    "@types/node": "^24.10.0",
+    "@workfloor/database": "workspace:*",
+    "@workfloor/shared": "workspace:*",
+    "turbo": "^2.6.0",
+    "typescript": "~5.9.3",
+    "tsx": "^4.20.6"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "name": "@workfloor/shared",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "dev": "tsc --watch --preserveWatchOutput",
+    "test": "tsx --test test/*.test.ts"
+  },
+  "dependencies": {
+    "zod": "^4.1.12"
+  },
+  "devDependencies": {},
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts"
+}
