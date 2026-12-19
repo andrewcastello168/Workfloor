@@ -6,7 +6,7 @@ const trim = "#745379";
 const brass = "#ffbe6d";
 const paper = "#fff7dc";
 
-function windowView(p: Brush, x: number, night: boolean) {
+export function windowView(p: Brush, x: number, night: boolean) {
   const { box, panel, oval, line } = p;
   const rand = random(x);
   box(x + 2, -2, 116, 67, "#ac93bd");
@@ -74,7 +74,7 @@ function windowView(p: Brush, x: number, night: boolean) {
   }
 }
 
-function plant(p: Brush, x: number, y: number, size = 1, pot = "#ff9062") {
+export function plant(p: Brush, x: number, y: number, size = 1, pot = "#ff9062") {
   const { canvas, ctx, box, oval, line, panel } = pixels(25, 26);
   ctx.translate(12, 26);
   oval(0, -1, 7, 1, "#60366044");
@@ -108,7 +108,7 @@ function plant(p: Brush, x: number, y: number, size = 1, pot = "#ff9062") {
   p.ctx.drawImage(canvas, x - Math.floor(width / 2), y - height, width, height);
 }
 
-function books(p: Brush, x: number, y: number, n: number) {
+export function books(p: Brush, x: number, y: number, n: number) {
   const rand = random(x * 39 + y);
   for (let i = 0; i < n; i++) {
     const h = 8 + rand(7);
@@ -171,7 +171,7 @@ function lounge(p: Brush) {
   plant(p, 27, 149, 0.7);
 }
 
-function vendingMachine(p: Brush) {
+export function vendingMachine(p: Brush) {
   const { box, panel, oval } = p;
   oval(597, 114, 31, 5, "#6e44604d");
   panel(568, 38, 58, 76, "#b13f59", ink, 3);
@@ -235,6 +235,51 @@ function wallDecor(p: Brush) {
   plant(p, 538, 61, 1, "#faf4e2");
 }
 
+export function desk(p: Brush, spot: (typeof spots)[number], rand: ReturnType<typeof random>) {
+  const { oval, panel, box, line } = p;
+  const x = spot.x + (spot.left ? -15 : 15);
+  const y = spot.y + 22;
+  oval(x, y + 45, 49, 8, "#773c6340");
+  // Chair back
+  panel(spot.x - 20, y - 13, 40, 43, "#514971", ink, 4);
+  box(spot.x - 17, y - 12, 34, 2, "#9189b6");
+  for (const dx of [-18, 15]) box(spot.x + dx, y - 8, 4, 26, "#716891");
+  // Desk legs and drawers
+  for (const dx of [-45, 40]) {
+    panel(x + dx, y + 27, 6, 25, "#90525a");
+    box(x + dx + 1, y + 32, 2, 17, "#d98961");
+  }
+  const drawers = x + (spot.left ? -44 : 23);
+  panel(drawers, y + 28, 23, 22, "#914a55");
+  for (const h of [30, 39]) {
+    panel(drawers + 1, y + h, 21, 9, "#dd8960", wood);
+    box(drawers + 8, y + h + 2, 7, 2, ink);
+  }
+  panel(x - 49, y + 8, 98, 24, "#bc6951", ink, 2);
+  box(x - 48, y + 9, 96, 18, "#f6ac73");
+  box(x - 48, y + 9, 96, 1, "#ffe6b9");
+  box(x - 48, y + 26, 96, 2, "#ffcd8c");
+  for (let i = 0; i < 9; i++) box(x - 44 + rand(67), y + 11 + rand(14), rand(18) + 3, 1, "#da805756");
+  line(x - 47, y + 28, x + 47, y + 28, wood);
+  plant(p, x + (spot.left ? -40 : 40), y + 20, 0.82, "#fdf6e3");
+  const cup = spot.x + (spot.left ? 23 : -24);
+  panel(cup + 5, y + 15, 5, 5, brass);
+  panel(cup, y + 13, 7, 9, paper);
+  box(cup + 1, y + 14, 5, 2, wood);
+  box(cup + 1, y + 19, 5, 2, "#a6a6d3");
+  panel(spot.x - 14, y + 17, 27, 7, "#a9acd4");
+  for (let k = 0; k < 8; k++) box(spot.x - 12 + k * 3, y + 18, 2, 2, paper);
+  box(spot.x - 6, y + 21, 11, 1, paper);
+  // Monitor with live screen
+  const monitor = spot.x + (spot.left ? -30 : 30);
+  panel(monitor - 10, y + 18, 21, 4, "#605b7d");
+  panel(monitor - 3, y + 9, 7, 11, "#6d6a8a");
+  panel(monitor - 17, y - 9, 35, 25, "#534f71", ink, 2);
+  box(monitor - 16, y - 8, 33, 1, "#9592b2");
+  box(monitor - 15, y - 6, 31, 18, "#292844");
+  box(monitor - 1, y + 13, 3, 1, "#96ffc2");
+}
+
 export function room(night: boolean) {
   const p = pixels(640, 196);
   const { box, panel, oval, line } = p;
@@ -276,49 +321,7 @@ export function room(night: boolean) {
   lounge(p);
   vendingMachine(p);
   plant(p, 320, 115, 2.25, "#f9e9bc");
-  for (const spot of spots) {
-    const x = spot.x + (spot.left ? -15 : 15);
-    const y = spot.y + 22;
-    oval(x, y + 45, 49, 8, "#773c6340");
-    // Chair back
-    panel(spot.x - 20, y - 13, 40, 43, "#514971", ink, 4);
-    box(spot.x - 17, y - 12, 34, 2, "#9189b6");
-    for (const dx of [-18, 15]) box(spot.x + dx, y - 8, 4, 26, "#716891");
-    // Desk legs and drawers
-    for (const dx of [-45, 40]) {
-      panel(x + dx, y + 27, 6, 25, "#90525a");
-      box(x + dx + 1, y + 32, 2, 17, "#d98961");
-    }
-    const drawers = x + (spot.left ? -44 : 23);
-    panel(drawers, y + 28, 23, 22, "#914a55");
-    for (const h of [30, 39]) {
-      panel(drawers + 1, y + h, 21, 9, "#dd8960", wood);
-      box(drawers + 8, y + h + 2, 7, 2, ink);
-    }
-    panel(x - 49, y + 8, 98, 24, "#bc6951", ink, 2);
-    box(x - 48, y + 9, 96, 18, "#f6ac73");
-    box(x - 48, y + 9, 96, 1, "#ffe6b9");
-    box(x - 48, y + 26, 96, 2, "#ffcd8c");
-    for (let i = 0; i < 9; i++) box(x - 44 + rand(67), y + 11 + rand(14), rand(18) + 3, 1, "#da805756");
-    line(x - 47, y + 28, x + 47, y + 28, wood);
-    plant(p, x + (spot.left ? -40 : 40), y + 20, 0.82, "#fdf6e3");
-    const cup = spot.x + (spot.left ? 23 : -24);
-    panel(cup + 5, y + 15, 5, 5, brass);
-    panel(cup, y + 13, 7, 9, paper);
-    box(cup + 1, y + 14, 5, 2, wood);
-    box(cup + 1, y + 19, 5, 2, "#a6a6d3");
-    panel(spot.x - 14, y + 17, 27, 7, "#a9acd4");
-    for (let k = 0; k < 8; k++) box(spot.x - 12 + k * 3, y + 18, 2, 2, paper);
-    box(spot.x - 6, y + 21, 11, 1, paper);
-    // Monitor with live screen
-    const monitor = spot.x + (spot.left ? -30 : 30);
-    panel(monitor - 10, y + 18, 21, 4, "#605b7d");
-    panel(monitor - 3, y + 9, 7, 11, "#6d6a8a");
-    panel(monitor - 17, y - 9, 35, 25, "#534f71", ink, 2);
-    box(monitor - 16, y - 8, 33, 1, "#9592b2");
-    box(monitor - 15, y - 6, 31, 18, "#292844");
-    box(monitor - 1, y + 13, 3, 1, "#96ffc2");
-  }
+  for (const spot of spots) desk(p, spot, rand);
   // Trailing vines near the window frames.
   for (const x of [69, 76, 201, 378, 384, 554, 560]) {
     const length = 12 + rand(26);

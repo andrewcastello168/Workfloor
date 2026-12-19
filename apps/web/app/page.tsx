@@ -249,6 +249,7 @@ export default function Home() {
             <div className="studio-floor">
               <Office
                 key={project.id}
+                show={inspector}
                 floor={{
                   ...scoped,
                   workers: [...members, ...draining].map((w) => ({
