@@ -6,33 +6,48 @@ const trim = "#745379";
 const brass = "#ffbe6d";
 const paper = "#fff7dc";
 
-function windowView(p: Brush, x: number) {
+function windowView(p: Brush, x: number, night: boolean) {
   const { box, panel, oval, line } = p;
   const rand = random(x);
   box(x + 2, -2, 116, 67, "#ac93bd");
   panel(x, -4, 116, 66, "#fdf6e8", trim);
   panel(x + 3, -5, 110, 63, "#79bfff", trim);
   for (let y = 0; y < 55; y++) box(x + 4, y, 108, 1, "rgba(218,248,255," + y / 58 + ")");
-  for (const [cx, cy] of [
-    [20, 19],
-    [75, 13],
-    [87, 26],
-  ]) {
-    const y = cy + rand(6);
-    for (let i = 0; i < 4; i++) oval(x + cx - 7 + i * 6, y - rand(4), 5 + rand(5), 3 + rand(4), "#fffdf5");
-    box(x + cx - 15, y, 34, 3, "#fffdf5");
-    box(x + cx - 18, y + 3, 37, 2, "#dffaff");
-  }
+  if (night) {
+    for (let y = 0; y < 57; y++) box(x + 4, y, 108, 1, `rgb(${38 + y * 2},${38 + y},${100 + y * 2})`);
+    for (let i = 0; i < 29; i++) box(x + 5 + rand(105), rand(36), 1, 1, "#ffe6cf");
+    if (x === 262) {
+      oval(x + 58, 15, 8, 8, "#fff0c1");
+      oval(x + 54, 12, 7, 7, "#473786");
+    }
+  } else
+    for (const [cx, cy] of [
+      [20, 19],
+      [75, 13],
+      [87, 26],
+    ]) {
+      const y = cy + rand(6);
+      for (let i = 0; i < 4; i++) oval(x + cx - 7 + i * 6, y - rand(4), 5 + rand(5), 3 + rand(4), "#fffdf5");
+      box(x + cx - 15, y, 34, 3, "#fffdf5");
+      box(x + cx - 18, y + 3, 37, 2, "#dffaff");
+    }
   for (let j = 0; j < 2; j++) {
     for (let dx = 4; dx < 111; ) {
       const w = Math.min(112 - dx, 6 + rand(11));
       const y = 24 + j * 11 + rand(17);
-      const color = j ? "#879ace" : "#a1c0ee";
+      const color = night ? (j ? "#373164" : "#48438a") : j ? "#879ace" : "#a1c0ee";
       if (rand(3) === 1) box(x + dx + 2, y - 4, 2, 5, color);
       box(x + dx, y, w, 57 - y, color);
-      box(x + dx, y + 1, 2, 56 - y, j ? "#99b8e7" : "#b9dbfd");
+      box(x + dx, y + 1, 2, 56 - y, night ? "#6761a7" : j ? "#99b8e7" : "#b9dbfd");
       for (let oy = y + 3; oy < 55; oy += 5) {
-        for (let ox = 3; ox < w - 2; ox += 4) box(x + dx + ox, oy, 2, 2, rand(4) ? "#c7e8ff" : "#fff1c6");
+        for (let ox = 3; ox < w - 2; ox += 4)
+          box(
+            x + dx + ox,
+            oy,
+            2,
+            2,
+            night ? (rand(3) ? "#786bcc" : "#ffcf76") : rand(4) ? "#c7e8ff" : "#fff1c6",
+          );
       }
       dx += w;
     }
@@ -220,7 +235,7 @@ function wallDecor(p: Brush) {
   plant(p, 538, 61, 1, "#faf4e2");
 }
 
-export function room() {
+export function room(night: boolean) {
   const p = pixels(640, 196);
   const { box, panel, oval, line } = p;
   const rand = random(289);
@@ -243,11 +258,19 @@ export function room() {
   }
   box(0, 86, 640, 4, "#ad637555");
   for (const x of [82, 262, 442]) {
-    windowView(p, x);
+    windowView(p, x, night);
     for (let y = 87; y < 196; y++) {
       const offset = Math.floor((y - 87) * 0.72);
       for (const dx of [0, 39, 78]) box(x + dx - offset, y, 34, 1, "#fffacb47");
     }
+  }
+  // Woven rug and tasseled border in the lounge.
+  for (let i = 0; i < 18; i++) box(i * 5, 130, 3, 53, "#f7d6b3");
+  panel(-5, 131, 94, 50, "#be7183", "#9c6377", 3);
+  for (const y of [133, 135, 176, 178]) box(0, y, 86, 1, "#ffd6aa");
+  for (let x = 0; x < 90; x += 10) {
+    line(x, 165, x + 4, 160, "#ec9c8e");
+    line(x + 4, 160, x + 9, 165, "#ec9c8e");
   }
   wallDecor(p);
   lounge(p);
@@ -295,6 +318,45 @@ export function room() {
     box(monitor - 16, y - 8, 33, 1, "#9592b2");
     box(monitor - 15, y - 6, 31, 18, "#292844");
     box(monitor - 1, y + 13, 3, 1, "#96ffc2");
+  }
+  // Trailing vines near the window frames.
+  for (const x of [69, 76, 201, 378, 384, 554, 560]) {
+    const length = 12 + rand(26);
+    line(x, 0, x, length, "#276466");
+    for (let y = 0; y < length; y += 4) {
+      const dx = y % 8 === 0 ? -3 : 0;
+      box(x + dx, y, 4, 3, "#215565");
+      box(x + dx + 1, y + 1, 2, 3, "#29946f");
+      box(x + dx + 1, y, 2, 1, "#86d582");
+    }
+  }
+  if (night) {
+    box(0, 0, 640, 196, "#22185f78");
+    for (const cx of [41, 156, 320, 490, 595]) {
+      for (let radius = 48; radius > 0; radius -= 6)
+        oval(cx, 118, radius, Math.floor(radius * 0.85), "#ff956010");
+    }
+  }
+  for (const start of [83, 263, 443]) {
+    let last = 0;
+    for (let n = 0; n <= 10; n++) {
+      const y = Math.round(10 * Math.sin((n * Math.PI) / 10));
+      const x = start + n * 11;
+      if (n > 0) line(x - 11, last, x, y, ink);
+      last = y;
+      if (night) oval(x, y + 3, 6, 6, "#ffc6573d");
+      box(x - 1, y + 1, 3, 4, "#734651");
+      box(x - 1, y + 2, 3, 2, night ? "#ffcf72" : "#ffd791");
+      box(x, y + 3, 1, 2, "#fff9da");
+    }
+  }
+  if (night) {
+    for (const spot of spots) {
+      const cx = spot.x + (spot.left ? -30 : 30);
+      for (let radius = 30; radius >= 6; radius -= 4)
+        oval(cx, spot.y + 25, radius, Math.floor(radius * 0.65), "#957bff15");
+    }
+    box(575, 44, 40, 40, "#ffad7977");
   }
   return p.canvas;
 }

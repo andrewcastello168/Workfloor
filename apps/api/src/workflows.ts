@@ -175,12 +175,29 @@ export class Workflows {
   }
 
   @Get("projects/:id/runs")
-  async history(@Param("id", ParseUUIDPipe) id: string, @Query("page") page = "0") {
-    if (!/^\d{1,6}$/.test(page)) throw new BadRequestException();
-    return listRuns(this.db)
-      .where("runs.projectId", id)
-      .offset(Number(page) * 50)
-      .limit(51);
+  async history(
+    @Param("id", ParseUUIDPipe) id: string,
+    @Query("page") page = "0",
+    @Query("search") search = "",
+    @Query("status") status = "",
+  ) {
+    if (typeof page !== "string" || !/^\d{1,6}$/.test(page)) throw new BadRequestException();
+    if (
+      typeof search !== "string" ||
+      typeof status !== "string" ||
+      search.includes("\0") ||
+      status.includes("\0") ||
+      search.length > 80 ||
+      status.length > 32
+    )
+      throw new BadRequestException();
+    const query = listRuns(this.db).where("runs.projectId", id);
+    if (status) query.where("runs.status", status);
+    if (search)
+      query
+        .join("runners", "runners.name", "tasks.runner")
+        .whereRaw('strpos(lower(runs.title || ? || runners."displayName"),lower(?)) > 0', [" ", search]);
+    return query.offset(Number(page) * 50).limit(51);
   }
 
   @Post("runs")

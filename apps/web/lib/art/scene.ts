@@ -3,7 +3,14 @@ import { runners, type Runner } from "@workfloor/shared";
 import { room, display, cat } from "./room";
 import { person, spots } from "./people";
 
-export type Activity = { running: Runner[]; animate: boolean };
+export type Activity = {
+  running: Runner[];
+  animate: boolean;
+  night: boolean;
+  avatars: number[];
+  online: Runner[];
+  review: Runner[];
+};
 
 export async function drawOffice(canvas: HTMLCanvasElement, current: () => Activity) {
   const app = new Application();
@@ -29,16 +36,19 @@ export async function drawOffice(canvas: HTMLCanvasElement, current: () => Activ
     return item;
   }
 
-  place(texture(room()), 0, 0);
+  const rooms = [texture(room(false)), texture(room(true))];
+  const background = place(rooms[0], 0, 0);
+  const faces = Array.from({ length: 5 }, (_, i) =>
+    [person(i), person(i, true), person(i, false, true)].map(texture),
+  );
   const screens = [
     texture(display(false, 0)),
     ...Array.from({ length: 6 }, (_, i) => texture(display(true, i))),
   ];
   const crew = spots.map(({ x, y, left }, index) => {
-    const frames = [person(index), person(index, true), person(index, false, true)].map(texture);
-    const character = place(frames[0], x - 16, y);
+    const character = place(faces[index][0], x - 16, y);
     const monitor = place(screens[0], x + (left ? -30 : 30) - 14, y + 17);
-    return { frames, character, monitor };
+    return { character, monitor };
   });
   const pets = [texture(cat(false)), texture(cat(true))];
   const pet = place(pets[0], 301, 150);
@@ -51,8 +61,13 @@ export async function drawOffice(canvas: HTMLCanvasElement, current: () => Activ
     const { running, animate } = activity;
     const frame = animate ? ++tick : 0;
     pet.texture = pets[frame % 54 >= 48 ? 1 : 0];
-    crew.forEach(({ character, frames, monitor }, i) => {
-      const active = running.includes(runners[i]);
+    background.texture = rooms[Number(activity.night)];
+    crew.forEach(({ character, monitor }, i) => {
+      const frames = faces[activity.avatars[i] ?? i];
+      const online = activity.online.includes(runners[i]);
+      character.alpha = online ? 1 : 0.56;
+      monitor.tint = online ? (activity.review.includes(runners[i]) ? 0xffbc57 : 0xffffff) : 0x656477;
+      const active = online && running.includes(runners[i]);
       const blinking = (frame + 7 * i) % 37 === 1;
       character.y = spots[i].y - Number(animate && (frame + 5 * i) % 24 >= 12);
       character.texture = frames[blinking ? 1 : active && frame % 2 ? 2 : 0];

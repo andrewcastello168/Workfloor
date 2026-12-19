@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
 import type { Floor } from "@workfloor/shared";
 
-export async function api<T>(path: string, body?: unknown): Promise<T> {
+export async function api<T>(path: string, body?: unknown, method = "POST"): Promise<T> {
   const response = await fetch(
     "/api/" + path,
     body
       ? {
-          method: "POST",
+          method,
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(body),
         }
@@ -20,7 +20,15 @@ export async function api<T>(path: string, body?: unknown): Promise<T> {
 }
 
 export function useFloor() {
-  const [floor, setFloor] = useState<Floor>({ online: [], active: [], recent: [], queued: 0 });
+  const [floor, setFloor] = useState<Floor>({
+    online: [],
+    active: [],
+    recent: [],
+    queued: 0,
+    workers: [],
+    projects: [],
+    runs: [],
+  });
   const [connection, setConnection] = useState<"Connected" | "Connecting" | "Reconnecting">("Connecting");
   useEffect(() => {
     let disposed = false;
@@ -43,7 +51,7 @@ export function useFloor() {
     const poll = window.setInterval(async () => {
       if (socket?.readyState !== WebSocket.OPEN) {
         const next = await api<Floor>("floor").catch(() => null);
-        if (next && !disposed && socket.readyState !== WebSocket.OPEN) setFloor(next);
+        if (next && !disposed && socket?.readyState !== WebSocket.OPEN) setFloor(next);
       }
     }, 3000);
     return () => {

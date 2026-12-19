@@ -1,223 +1,98 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Check, Cpu, LayoutGrid, ListTodo, Play, Plus, RotateCcw, Settings, X } from "lucide-react";
 import {
-  runners,
-  templates,
-  type Floor,
-  type Kind,
-  type Task,
-  type Status,
-  type TaskDetail,
+  ChartColumn,
+  Check,
+  ChevronDown,
+  FolderKanban,
+  LayoutGrid,
+  ListTodo,
+  Plus,
+  Settings,
+  Users,
+  MessageCircleQuestion,
+} from "lucide-react";
+import {
+  defaultProject,
   type Runner,
+  type Worker,
+  type Run,
+  type RunDetail,
+  type Project,
 } from "@workfloor/shared";
 import { Office, Avatar } from "@/components/office";
-import { Tasks, RunnerRows, TaskIcon, Badge } from "@/components/lists";
+import { RunList, WorkerList, UsageView } from "@/components/lists";
+import { WorkerPanel, Projects } from "@/components/manage";
+import { Composer, Inspector } from "@/components/runs";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle, DialogDescription, DialogClose } from "@/components/ui/dialog";
-import { api, useFloor } from "@/lib/live";
+import { useFloor } from "@/lib/live";
 
-const views = { Overview: LayoutGrid, Tasks: ListTodo, Runners: Cpu };
+const views = { Office: LayoutGrid, Runs: ListTodo, Workers: Users, Usage: ChartColumn };
 type View = keyof typeof views;
 type Panel =
-  | { type: "create"; runner: Runner }
-  | { type: "runner"; runner: Runner }
-  | { type: "detail"; task: Task }
-  | { type: "settings" };
-
-function NewTask({ floor, runner, show }: { floor: Floor; runner: Runner; show: (task: Task) => void }) {
-  const [assigned, setAssigned] = useState(runner);
-  const [title, setTitle] = useState("");
-  const [kind, setKind] = useState<Kind>("types");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  return (
-    <form
-      className="grid gap-5"
-      onSubmit={async (event) => {
-        event.preventDefault();
-        setBusy(true);
-        try {
-          show(await api<Task>("tasks", { kind, title: title.trim() || undefined, runner: assigned }));
-        } catch (e) {
-          setError((e as Error).message);
-          setBusy(false);
-        }
-      }}
-    >
-      <DialogTitle>New task</DialogTitle>
-      <DialogDescription className="sr-only">
-        Choose a local check and assign it to a runner.
-      </DialogDescription>
-      <label>
-        Workspace check
-        <select value={kind} onChange={(e) => setKind(e.target.value as Kind)}>
-          {Object.entries(templates).map(([value, name]) => (
-            <option key={value} value={value}>
-              {name}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label>
-        Task name <span className="font-normal text-muted-foreground">(optional)</span>
-        <input
-          value={title}
-          maxLength={80}
-          placeholder={templates[kind]}
-          onChange={(e) => setTitle(e.target.value)}
-        />
-      </label>
-      <fieldset>
-        <legend>Runner</legend>
-        <div className="mt-2 grid grid-cols-4 gap-2">
-          {runners.map((name) => (
-            <button
-              type="button"
-              key={name}
-              aria-pressed={assigned === name}
-              className="pick"
-              onClick={() => setAssigned(name)}
-            >
-              <Avatar name={name} size={36} />
-              {name}
-            </button>
-          ))}
-        </div>
-      </fieldset>
-      {!floor.online.includes(assigned) && (
-        <p className="text-sm text-muted-foreground">This task will wait until {assigned} comes online.</p>
-      )}
-      {error && <p role="alert">{error}</p>}
-      <div className="flex justify-end gap-2">
-        <DialogClose asChild>
-          <Button variant="outline">Cancel</Button>
-        </DialogClose>
-        <Button disabled={busy}>
-          <Play />
-          {busy ? "Creating…" : "Create task"}
-        </Button>
-      </div>
-    </form>
-  );
-}
-
-function Detail({ task, show }: { task: Task; show: (task: Task) => void }) {
-  const [details, setDetails] = useState<TaskDetail>();
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    let disposed = false;
-    api<TaskDetail>("tasks/" + task.id)
-      .then((data) => {
-        if (!disposed) setDetails(data);
-      })
-      .catch((e) => {
-        if (!disposed) setError(e.message);
-      });
-    return () => {
-      disposed = true;
-    };
-  }, [task.id, task.status]);
-  const status: Status = details?.finishedAt ? details.status : task.status;
-  const cancel = status === "queued";
-  return (
-    <>
-      <div className="flex items-center gap-3 pr-6">
-        <TaskIcon kind={task.kind} />
-        <DialogTitle>{task.title}</DialogTitle>
-      </div>
-      <DialogDescription className="flex flex-wrap items-center gap-2">
-        <Avatar name={task.runner} size={25} />
-        {task.runner}
-        <Badge status={status} />
-      </DialogDescription>
-      <dl className="text-sm grid grid-cols-[70px_auto] gap-2">
-        <dt>Check</dt>
-        <dd>{templates[task.kind]}</dd>
-        <dt>Created</dt>
-        <dd>{new Date(task.createdAt).toLocaleString()}</dd>
-      </dl>
-      <div>
-        <h3>Output</h3>
-        <pre>
-          {details?.output ||
-            (cancel
-              ? "Waiting for " + task.runner + "…"
-              : status === "running"
-                ? "Executing local check…"
-                : status === "cancelled"
-                  ? "Cancelled before execution."
-                  : "Loading output…")}
-        </pre>
-      </div>
-      {error && <p role="alert">{error}</p>}
-      {status !== "running" && (
-        <Button
-          variant={cancel ? "outline" : "default"}
-          disabled={busy}
-          onClick={async () => {
-            setBusy(true);
-            try {
-              setError("");
-              if (cancel) {
-                setDetails(await api<TaskDetail>("tasks/" + task.id + "/cancel", {}));
-              } else {
-                show(await api<Task>("tasks", { kind: task.kind, runner: task.runner, title: task.title }));
-              }
-            } catch (e) {
-              setError((e as Error).message);
-            } finally {
-              setBusy(false);
-            }
-          }}
-        >
-          {cancel ? (
-            <>
-              <X />
-              Cancel task
-            </>
-          ) : (
-            <>
-              <RotateCcw />
-              Run again
-            </>
-          )}
-        </Button>
-      )}
-    </>
-  );
-}
+  | { type: "create"; runner: Runner; copy?: RunDetail }
+  | { type: "worker"; worker: Worker }
+  | { type: "run"; id: string }
+  | { type: "settings" | "projects" };
 
 export default function Home() {
   const { floor, connection } = useFloor();
-  const [view, setView] = useState<View>("Overview");
+  const [view, setView] = useState<View>("Office");
   const [panel, setPanel] = useState<Panel>();
+  const [projectId, setProjectId] = useState(defaultProject);
+  const [selected, setSelected] = useState<Project>();
   const [animate, setAnimate] = useState(true);
   useEffect(() => {
+    const navigate = () => {
+      const hash = location.hash.slice(1);
+      setView(Object.hasOwn(views, hash) ? (hash as View) : "Office");
+      setPanel(undefined);
+    };
+    navigate();
+    window.addEventListener("hashchange", navigate);
+    setProjectId(localStorage.getItem("projectId") ?? defaultProject);
     const saved = localStorage.getItem("animate");
     setAnimate(saved ? saved === "true" : !matchMedia("(prefers-reduced-motion: reduce)").matches);
+    return () => window.removeEventListener("hashchange", navigate);
   }, []);
-  function show(task: Task) {
-    setPanel({ type: "detail", task });
+  const project =
+    floor.projects.find((p) => p.id === projectId && !p.archived) ??
+    (selected?.id === projectId && !floor.projects.some((p) => p.id === projectId)
+      ? selected
+      : floor.projects.find((p) => p.id === defaultProject));
+  function choose(project: Project) {
+    setSelected(project);
+    setProjectId(project.id);
+    localStorage.setItem("projectId", project.id);
+    setPanel(undefined);
   }
-  function select(runner: Runner) {
-    setPanel({ type: "runner", runner });
+  function show(run: Run) {
+    setPanel({ type: "run", id: run.id });
+  }
+  function select(worker: Worker) {
+    setPanel({ type: "worker", worker });
   }
   function create(
-    runner: Runner = runners.find(
-      (name) => floor.online.includes(name) && !floor.active.some((task) => task.runner === name),
-    ) ?? "Nova",
+    runner: Runner = floor.workers.find(
+      (w) => floor.online.includes(w.name) && !floor.active.some((t) => t.runner === w.name),
+    )?.name ?? "Nova",
   ) {
     setPanel({ type: "create", runner });
   }
-  const overview = view === "Overview";
+  function copy(run: RunDetail) {
+    const source = floor.projects.find((p) => p.id === run.projectId);
+    if (source) choose(source);
+    setPanel({ type: "create", runner: run.runner, copy: run });
+  }
+  const office = view === "Office";
+  const reviews = floor.runs.filter((r) => r.status === "review");
   return (
     <>
       <header className="top">
         <div className="wrap">
-          <button className="brand" onClick={() => setView("Overview")} aria-label="Workfloor home">
+          <button className="brand" onClick={() => (location.hash = "Office")} aria-label="Workfloor home">
             <span className="mark">
               <b />
               <b />
@@ -232,7 +107,7 @@ export default function Home() {
                 <button
                   key={name}
                   aria-current={view === name ? "page" : undefined}
-                  onClick={() => setView(name)}
+                  onClick={() => (location.hash = name)}
                 >
                   <Icon size={17} />
                   {name}
@@ -257,22 +132,59 @@ export default function Home() {
       </header>
       <main className="wrap">
         <div className="heading">
-          <h1>{overview ? "Office floor" : view}</h1>
-          <Button onClick={() => create()}>
-            <Plus strokeWidth={2.4} />
-            New task
-          </Button>
-        </div>
-        {overview && <Office floor={floor} select={select} animate={animate} />}
-        {overview ? (
-          <div className="cards">
-            <Tasks tasks={floor.recent} select={show} more={() => setView("Tasks")} />
-            <RunnerRows floor={floor} select={select} more={() => setView("Runners")} />
+          <h1>{office ? "Office floor" : view}</h1>
+          <div className="flex items-center gap-2.5">
+            <Button
+              variant="outline"
+              className="project"
+              disabled={!project}
+              onClick={() => setPanel({ type: "projects" })}
+              aria-label="Projects"
+            >
+              <FolderKanban />
+              <span className="truncate">{project?.name ?? "Projects"}</span>
+              <ChevronDown />
+            </Button>
+            <Button disabled={!project} onClick={() => create()}>
+              <Plus strokeWidth={2.4} />
+              New run
+            </Button>
           </div>
-        ) : view === "Tasks" ? (
-          <Tasks tasks={floor.recent} select={show} />
+        </div>
+        {reviews.length > 0 && (
+          <button className="review-bar" onClick={() => show(reviews[0])}>
+            <MessageCircleQuestion size={18} />
+            <b>{reviews.length} awaiting review</b>
+            <span className="truncate">{reviews[0].title}</span>
+            <strong>Review →</strong>
+          </button>
+        )}
+        {office && <Office floor={floor} select={select} animate={animate} />}
+        {project ? (
+          <div className={office ? "cards" : ""}>
+            {(office || view === "Runs") && (
+              <RunList
+                key={project.id + view}
+                floor={floor}
+                projectId={project.id}
+                show={show}
+                more={office ? () => (location.hash = "Runs") : undefined}
+                create={() => create()}
+              />
+            )}
+            {(office || view === "Workers") && (
+              <WorkerList
+                floor={floor}
+                select={select}
+                more={office ? () => (location.hash = "Workers") : undefined}
+              />
+            )}
+            {view === "Usage" && <UsageView floor={floor} projectId={project.id} />}
+          </div>
         ) : (
-          <RunnerRows floor={floor} select={select} />
+          <p className="empty">
+            {connection === "Reconnecting" ? "Waiting for the local API…" : "Connecting to the office…"}
+          </p>
         )}
       </main>
       <Dialog
@@ -281,43 +193,36 @@ export default function Home() {
           if (!open) setPanel(undefined);
         }}
       >
-        <DialogContent className={panel?.type === "runner" ? "runner-detail" : ""}>
-          {panel?.type === "create" && <NewTask floor={floor} runner={panel.runner} show={show} />}
-          {panel?.type === "detail" && (
-            <Detail
-              key={panel.task.id}
-              show={show}
-              task={floor.recent.find((t) => t.id === panel.task.id) ?? panel.task}
-            />
+        <DialogContent
+          className={
+            panel?.type === "worker"
+              ? "runner-detail"
+              : panel?.type === "create" || panel?.type === "run"
+                ? "wide-dialog"
+                : ""
+          }
+        >
+          {panel?.type === "projects" && project && (
+            <Projects current={project} floor={floor} choose={choose} />
           )}
-          {panel?.type === "runner" && (
-            <>
-              <div className="flex items-center gap-3">
-                <Avatar name={panel.runner} size={48} />
-                <div>
-                  <DialogTitle>{panel.runner}</DialogTitle>
-                  <DialogDescription>
-                    {floor.online.includes(panel.runner) ? "Online" : "Offline"} · Local runner
-                  </DialogDescription>
-                </div>
-              </div>
-              <h3>Recent tasks</h3>
-              <Tasks
-                compact
-                tasks={floor.recent.filter((task) => task.runner === panel.runner).slice(0, 5)}
-                select={show}
-              />
-              <Button onClick={() => create(panel.runner)}>
-                <Plus />
-                New task for {panel.runner}
-              </Button>
-            </>
+          {panel?.type === "create" && project && (
+            <Composer floor={floor} project={project} runner={panel.runner} copy={panel.copy} show={show} />
+          )}
+          {panel?.type === "run" && <Inspector key={panel.id} id={panel.id} floor={floor} rerun={copy} />}
+          {panel?.type === "worker" && (
+            <WorkerPanel
+              worker={floor.workers.find((w) => w.name === panel.worker.name) ?? panel.worker}
+              floor={floor}
+              start={create}
+              show={show}
+              close={() => setPanel(undefined)}
+            />
           )}
           {panel?.type === "settings" && (
             <>
               <DialogTitle>Workspace settings</DialogTitle>
               <DialogDescription>
-                {connection} · {floor.online.length} of 4 runners online · {floor.queued} queued
+                {connection} · {floor.online.length} of 4 workers online · {floor.queued} queued
               </DialogDescription>
               <label className="flex items-center justify-between py-2">
                 Office animations

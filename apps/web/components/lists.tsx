@@ -14,43 +14,52 @@ import {
   LoaderCircle,
   MinusCircle,
   Search,
+  MessageCircleQuestion,
+  CirclePause,
+  Sparkles,
+  Workflow,
   type LucideIcon,
 } from "lucide-react";
-import { runners, type Task, type Floor, type Runner, type Kind, type Status } from "@workfloor/shared";
+import {
+  runners,
+  statusLabels,
+  engines,
+  type Run,
+  type RunStatus,
+  type Task,
+  type Floor,
+  type Worker,
+  type Usage,
+} from "@workfloor/shared";
+import { useQuery } from "@/lib/query";
 import { Avatar } from "./office";
+import { Button } from "./ui/button";
 
-const icons: Record<Kind, LucideIcon> = {
+const icons: Record<Task["kind"], LucideIcon> = {
   git: GitBranch,
   overview: BookOpen,
   types: Braces,
   tests: FlaskConical,
   dependencies: Boxes,
   todos: ListChecks,
+  prompt: Sparkles,
 };
-
-const statuses: Record<Status, LucideIcon> = {
+const statuses: Record<RunStatus, LucideIcon> = {
   queued: Clock3,
   running: LoaderCircle,
   completed: CircleCheck,
   failed: CircleX,
   cancelled: MinusCircle,
+  paused: CirclePause,
+  review: MessageCircleQuestion,
 };
 
-export function TaskIcon({ kind }: { kind: Kind }) {
-  const Icon = icons[kind];
-  return (
-    <span className={"task-icon " + kind}>
-      <Icon size={18} />
-    </span>
-  );
-}
-
-export function Badge({ status }: { status: Status }) {
+export function Badge({ status }: { status: RunStatus }) {
   const Icon = statuses[status];
   return (
     <span className={"badge " + status}>
       <Icon size={14} />
-      {status}
+      {statusLabels[status]}
     </span>
   );
 }
@@ -63,122 +72,268 @@ function ago(date: string, now: number) {
   return Math.floor(seconds / 86400) + "d ago";
 }
 
-export function Tasks({
-  tasks,
-  select,
-  more,
-  compact = false,
+export function RunRows({
+  runs,
+  workers,
+  show,
 }: {
-  tasks: Task[];
-  select: (task: Task) => void;
-  more?: () => void;
-  compact?: boolean;
+  runs: Run[];
+  workers: Worker[];
+  show: (run: Run) => void;
 }) {
   const [now, setNow] = useState(Date.now);
-  const [search, setSearch] = useState("");
-  const [status, setStatus] = useState("");
   useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 15000);
+    const timer = setInterval(() => setNow(Date.now()), 15000);
     return () => clearInterval(timer);
   }, []);
-  const filtered = tasks.filter(
-    (task) =>
-      (!status || task.status === status) &&
-      (task.title + " " + task.runner).toLowerCase().includes(search.toLowerCase()),
-  );
+  return runs.map((run) => {
+    const Icon = run.total > 1 ? Workflow : icons[run.kind];
+    const worker = workers.find((w) => w.name === run.runner);
+    return (
+      <button key={run.id} className="task-row" onClick={() => show(run)}>
+        <span className={"task-icon " + (run.total > 1 ? "flow" : run.kind)}>
+          <Icon size={18} />
+        </span>
+        <span className="task-title truncate">
+          {run.title}
+          {run.total > 1 && (
+            <small>
+              Step {run.step} of {run.total}
+            </small>
+          )}
+        </span>
+        <span className="assignee">
+          <Avatar index={worker?.avatar} size={26} />
+          <span className="truncate">{worker?.displayName}</span>
+        </span>
+        <Badge status={run.status} />
+        <time dateTime={run.createdAt} title={new Date(run.createdAt).toLocaleString()}>
+          {ago(run.createdAt, now)}
+        </time>
+      </button>
+    );
+  });
+}
+
+export function RunList({
+  floor,
+  projectId,
+  show,
+  more,
+  create,
+}: {
+  floor: Floor;
+  projectId: string;
+  show: (run: Run) => void;
+  more?: () => void;
+  create: () => void;
+}) {
+  const [search, setSearch] = useState("");
+  const [status, setStatus] = useState("");
+  const [page, setPage] = useState(0);
+  const query = new URLSearchParams({ page: String(page), search, status });
+  const { data, error } = useQuery<Run[]>("projects/" + projectId + "/runs?" + query, floor);
+  const rows = data?.slice(0, more ? 5 : 50);
   return (
     <section className="card">
       {more ? (
         <header>
-          <h2>Recent tasks</h2>
+          <h2>Recent runs</h2>
           <button className="more" onClick={more}>
             View all <ArrowRight />
           </button>
         </header>
       ) : (
-        !compact && (
-          <div className="filters">
-            <label className="relative flex-1">
-              <Search size={16} className="absolute left-3 top-3 text-muted-foreground" />
-              <input
-                type="search"
-                aria-label="Search tasks"
-                placeholder="Search tasks or runners"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-              />
-            </label>
-            <select aria-label="Task status" value={status} onChange={(e) => setStatus(e.target.value)}>
-              <option value="">All statuses</option>
-              {Object.keys(statuses).map((s) => (
-                <option key={s} value={s}>
-                  {s[0].toUpperCase() + s.slice(1)}
-                </option>
-              ))}
-            </select>
+        <div className="filters">
+          <label className="relative flex-1">
+            <Search size={16} className="absolute left-3 top-3 text-muted-foreground" />
+            <input
+              type="search"
+              aria-label="Search runs"
+              placeholder="Search runs or workers"
+              maxLength={80}
+              value={search}
+              onChange={(e) => {
+                setPage(0);
+                setSearch(e.target.value);
+              }}
+            />
+          </label>
+          <select
+            aria-label="Run status"
+            value={status}
+            onChange={(e) => {
+              setPage(0);
+              setStatus(e.target.value);
+            }}
+          >
+            <option value="">All statuses</option>
+            {Object.entries(statusLabels).map(([key, label]) => (
+              <option key={key} value={key}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+      {error && (
+        <p className="empty" role="alert">
+          {error}
+        </p>
+      )}
+      {rows?.length ? (
+        <RunRows runs={rows} workers={floor.workers} show={show} />
+      ) : (
+        !error && (
+          <div className="empty">
+            {!rows ? (
+              "Loading runs…"
+            ) : search || status || page ? (
+              "No matching runs"
+            ) : (
+              <>
+                <Workflow className="mx-auto mb-3 text-primary" />
+                No runs in this project yet.
+                <button onClick={create} className="more mx-auto mt-3">
+                  Start a run <ArrowRight />
+                </button>
+              </>
+            )}
           </div>
         )
       )}
-      {filtered.slice(0, more ? 5 : 100).map((task) => (
-        <button key={task.id} className="task-row" onClick={() => select(task)}>
-          <TaskIcon kind={task.kind} />
-          <span className="task-title truncate">{task.title}</span>
-          <span className="assignee">
-            <Avatar name={task.runner} size={24} />
-            {task.runner}
-          </span>
-          <Badge status={task.status} />
-          <time dateTime={task.createdAt} title={new Date(task.createdAt).toLocaleString()}>
-            {ago(task.createdAt, now)}
-          </time>
-        </button>
-      ))}
-      {!filtered.length && <p className="empty">{tasks.length ? "No matching tasks" : "No tasks yet"}</p>}
+      {!more && (page > 0 || (data && data.length > 50)) && (
+        <div className="flex items-center justify-between p-4">
+          <Button variant="outline" disabled={!page} onClick={() => setPage(page - 1)}>
+            Previous
+          </Button>
+          Page {page + 1}
+          <Button variant="outline" disabled={!data || data.length <= 50} onClick={() => setPage(page + 1)}>
+            Next
+          </Button>
+        </div>
+      )}
     </section>
   );
 }
 
-export function RunnerRows({
+export function WorkerList({
   floor,
   select,
   more,
 }: {
   floor: Floor;
-  select: (name: Runner) => void;
+  select: (worker: Worker) => void;
   more?: () => void;
 }) {
   return (
-    <section className="card">
+    <section className={more ? "card" : "worker-grid"}>
       {more && (
         <header>
-          <h2>Runners</h2>
+          <h2>Workers</h2>
           <button className="more" onClick={more}>
             View all <ArrowRight />
           </button>
         </header>
       )}
       {runners.map((name) => {
+        const worker = floor.workers.find((w) => w.name === name);
+        if (!worker) return null;
         const active = floor.active.find((t) => t.runner === name);
+        const review = floor.runs.find((r) => r.runner === name && r.status === "review");
         const online = floor.online.includes(name);
-        const latest = floor.recent.find((task) => task.runner === name && task.finishedAt);
-        const idle = latest ? "Last · " + latest.title : "Ready for tasks";
+        const state = review ? "Review" : !online ? "Offline" : active ? "Running" : "Idle";
         return (
-          <button key={name} className="runner-row" onClick={() => select(name)}>
-            <Avatar name={name} size={40} />
-            <span className="runner-label">
-              <strong>{name}</strong>
-              <small className="truncate">
-                {online ? (active?.title ?? idle) : "Waiting for local runner"}
-              </small>
+          <button
+            key={name}
+            className={more ? "runner-row" : "card worker-card"}
+            onClick={() => select(worker)}
+          >
+            <Avatar index={worker.avatar} size={more ? 40 : 68} />
+            <span className="runner-label truncate">
+              <strong>{worker.displayName}</strong>
+              <small className="truncate">{review?.title ?? active?.title ?? worker.role}</small>
             </span>
             <span className="runner-state">
-              <i className={!online ? "" : active ? "working" : "online"} />
-              {!online ? "Offline" : active ? "Running" : "Idle"}
+              <i className={review ? "attention" : !online ? "" : active ? "working" : "online"} />
+              {state}
             </span>
-            <ChevronRight size={16} className="text-[#9da0ac]" />
+            {more ? (
+              <ChevronRight size={16} className="text-[#9da0ac]" />
+            ) : (
+              <span className="engine">
+                {engines[worker.engine]} {worker.model && " · " + worker.model}
+              </span>
+            )}
           </button>
         );
       })}
     </section>
+  );
+}
+
+export function UsageView({ floor, projectId }: { floor: Floor; projectId: string }) {
+  const { data, error } = useQuery<Usage[]>("projects/" + projectId + "/usage", floor);
+  if (!data) return <p className="empty">{error || "Loading usage…"}</p>;
+  if (!data.length) return <p className="card empty">Usage will appear after a step finishes.</p>;
+  const sum = (field: "attempts" | "completed" | "failed" | "milliseconds" | "metered") =>
+    data.reduce((total, row) => total + row[field], 0);
+  const tokens = data.reduce((total, row) => total + (row.inputTokens ?? 0) + (row.outputTokens ?? 0), 0);
+  const seconds = (ms: number) => (ms / 1000).toLocaleString(undefined, { maximumFractionDigits: 2 }) + "s";
+  return (
+    <>
+      <div className="totals">
+        {[
+          [sum("attempts"), "Executed steps"],
+          [sum("completed"), "Completed"],
+          [seconds(sum("milliseconds")), "Execution time"],
+          [sum("metered") ? tokens.toLocaleString() : "—", "Reported tokens"],
+        ].map(([value, label]) => (
+          <div className="card" key={label}>
+            <span>{label}</span>
+            <strong>{value}</strong>
+          </div>
+        ))}
+      </div>
+      <section className="card overflow-x-auto">
+        <table>
+          <thead>
+            <tr>
+              {["Worker", "Execution", "Steps", "Failed", "Time", "Input tokens", "Output tokens"].map(
+                (label) => (
+                  <th key={label}>{label}</th>
+                ),
+              )}
+            </tr>
+          </thead>
+          <tbody>
+            {data.map((row) => {
+              const worker = floor.workers.find((w) => w.name === row.runner);
+              return (
+                <tr key={[row.runner, row.engine, row.model].join("-")}>
+                  <td>
+                    <span className="flex items-center gap-2">
+                      <Avatar index={worker?.avatar} />
+                      {worker?.displayName}
+                    </span>
+                  </td>
+                  <td>
+                    {engines[row.engine]} {row.model}
+                  </td>
+                  <td>{row.attempts}</td>
+                  <td>{row.failed}</td>
+                  <td>{seconds(row.milliseconds)}</td>
+                  <td>{row.inputTokens ?? "—"}</td>
+                  <td>{row.outputTokens ?? "—"}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </section>
+      <p className="mt-3 text-sm text-muted-foreground">
+        All time · {sum("metered")} of {sum("attempts")} executed steps reported token usage.
+      </p>
+    </>
   );
 }
