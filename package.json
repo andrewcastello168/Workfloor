@@ -7,6 +7,7 @@
     "node": "24.x"
   },
   "scripts": {
+    "lint": "eslint . --max-warnings 0",
     "db:up": "docker compose up -d --wait",
     "db:down": "docker compose down",
     "db:migrate": "turbo run build --filter=@workfloor/database && pnpm --filter @workfloor/database migrate",
@@ -20,12 +21,16 @@
     "test:e2e": "playwright test"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "@playwright/test": "^1.56.1",
     "@types/node": "^24.10.0",
     "@workfloor/database": "workspace:*",
     "@workfloor/shared": "workspace:*",
+    "eslint": "^10.17.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "tsx": "^4.20.6",
     "turbo": "^2.6.0",
     "typescript": "~5.9.3",
-    "tsx": "^4.20.6"
+    "typescript-eslint": "^8.76.0"
   }
 }

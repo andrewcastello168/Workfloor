@@ -1,14 +1,19 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+import { randomUUID } from "node:crypto";
+import { defaultProject, type Run, type Worker, type WorkerInput } from "@workfloor/shared";
 
-test("assign a check at a desk and receive the result over WebSocket", async ({ page }) => {
-  const frames: string[] = [];
-  page.on("websocket", (socket) => {
-    if (socket.url().endsWith("/api/events")) {
-      socket.on("framereceived", ({ payload }) => frames.push(payload.toString()));
-    }
-  });
+async function office(page: Page) {
   await page.goto("/");
   await expect(page.getByRole("status")).toHaveText("Connected");
+}
+
+test("assign a check at a desk and receive its persisted output over WebSocket", async ({ page }) => {
+  const frames: string[] = [];
+  page.on("websocket", (socket) => {
+    if (socket.url().endsWith("/api/events"))
+      socket.on("framereceived", ({ payload }) => frames.push(payload.toString()));
+  });
+  await office(page);
   const canvas = page.getByLabel("Live pixel office");
   await expect
     .poll(() =>
@@ -17,47 +22,164 @@ test("assign a check at a desk and receive the result over WebSocket", async ({ 
       ),
     )
     .toBe(255);
-  await page.getByRole("button", { name: "Pixel", exact: true }).click();
-  await page.getByRole("button", { name: "New task for Pixel" }).click();
-  await page.getByLabel("Workspace check").selectOption("overview");
-  const create = page.waitForResponse(
-    (response) => response.url().endsWith("/api/tasks") && response.status() === 201,
-  );
-  await page.getByRole("button", { name: "Create task" }).click();
-  const task = await (await create).json();
-  await expect(page.getByRole("dialog").locator("pre")).toContainText("source files");
-  expect(
-    frames.some((frame) =>
-      JSON.parse(frame).recent.some(
-        (item: { id: string; status: string }) => item.id === task.id && item.status === "completed",
+  await page.locator(".nametag").nth(2).click();
+  await page.getByRole("button", { name: /New run for/ }).click();
+  await expect(page.getByRole("combobox", { name: "Worker", exact: true })).toHaveValue("Pixel");
+  await page.getByRole("combobox", { name: "Action", exact: true }).selectOption("overview");
+  const create = page.waitForResponse((res) => res.url().endsWith("/api/runs") && res.status() === 201);
+  await page.getByRole("button", { name: "Start run" }).click();
+  const run = await (await create).json();
+  await expect(page.getByRole("dialog").locator("pre")).toContainText("source file");
+  await expect
+    .poll(() =>
+      frames.some((frame) =>
+        JSON.parse(frame).runs.some((item: Run) => item.id === run.id && item.status === "completed"),
       ),
-    ),
-  ).toBe(true);
+    )
+    .toBe(true);
   await page.getByRole("button", { name: "Close" }).click();
-  await page.getByRole("navigation").getByText("Tasks").click();
-  await page.getByRole("searchbox").fill("Pixel");
+  await page.getByRole("navigation").getByText("Runs").click();
+  await page.getByRole("searchbox").fill("Analyze");
   await expect(page.getByRole("button", { name: /Analyze project structure/ }).first()).toBeVisible();
 });
 
-test("rejects a command supplied by the client", async ({ request }) => {
-  const response = await request.post("/api/tasks", {
-    data: { kind: "git", runner: "Nova", command: "custom" },
-  });
-  expect(response.status()).toBe(400);
+test("reject unsafe arguments, model overrides and foreign origins", async ({ request }) => {
+  expect(
+    (await request.post("/api/tasks", { data: { kind: "git", runner: "Nova", command: "custom" } })).status(),
+  ).toBe(400);
+  expect(
+    (
+      await request.post("/api/runs", {
+        data: {
+          projectId: defaultProject,
+          title: "Reject model injection",
+          steps: [{ kind: "prompt", prompt: "Review", runner: "Nova", model: "override" }],
+        },
+      })
+    ).status(),
+  ).toBe(400);
+  expect(
+    (
+      await request.post("/api/runs", {
+        data: { projectId: defaultProject, title: "Empty run", steps: [] },
+      })
+    ).status(),
+  ).toBe(400);
+  for (const origin of ["https://example.org", "http://127.0.0.1:65534"]) {
+    expect((await request.get("/api/floor", { headers: { Origin: origin } })).status()).toBe(403);
+  }
+  expect((await request.get("/api/projects/" + defaultProject + "/runs?search=%00")).status()).toBe(400);
 });
 
-test("mobile view supports zoom and settings", async ({ page }) => {
+test("mobile zoom, day and night, reduced motion and expansion", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 780 });
-  await page.goto("/");
-  await expect(page.getByRole("status")).toHaveText("Connected");
+  await office(page);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375);
   await page.getByRole("button", { name: "Zoom in" }).click();
   await expect(page.getByRole("button", { name: "Reset zoom" })).toHaveText("125%");
+  await page.getByRole("button", { name: "Switch to night" }).click();
+  await page.getByRole("button", { name: "Expand office" }).click();
+  await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Settings" }).click();
   await page.getByRole("checkbox").uncheck();
   await page.getByRole("button", { name: "Done" }).click();
   await page.reload();
   await expect(page.getByRole("status")).toHaveText("Connected");
+  await expect(page.getByRole("button", { name: "Switch to day" })).toBeVisible();
   await page.getByRole("button", { name: "Settings" }).click();
   await expect(page.getByRole("checkbox")).not.toBeChecked();
+});
+
+test("customize a worker and persist its appearance, role and available model", async ({ page, request }) => {
+  const { name, capabilities, ...original }: Worker & WorkerInput = await (
+    await request.get("/api/workers/Nova")
+  ).json();
+  const displayName = "Mira" + randomUUID().slice(0, 4);
+  const button = (value: string) => page.getByRole("button", { name: value, exact: true });
+  try {
+    await office(page);
+    await page.locator(".nametag").first().click();
+    await page.getByText("Customize worker", { exact: false }).first().click();
+    await page.getByLabel("Name", { exact: true }).fill(displayName);
+    await page.getByLabel("Role", { exact: true }).fill("Lead engineer");
+    await button("Avatar 5").click();
+    const engines = (["api", "cli"] as const).filter((engine) => capabilities[engine].length);
+    for (const engine of ["api", "cli"] as const) {
+      if (capabilities[engine].length) continue;
+      await page.getByLabel("Execution").selectOption(engine);
+      await expect(button("Save changes")).toBeDisabled();
+    }
+    for (const engine of ["local", ...engines] as const) {
+      if (engine !== "local") {
+        await button(displayName).click();
+        await button("Customize worker").click();
+      }
+      await page.getByLabel("Execution").selectOption(engine);
+      const model = engine === "local" ? null : capabilities[engine].at(-1)!;
+      if (model) await page.getByLabel("Model").selectOption(model);
+      await button("Save changes").click();
+      await expect(page.getByRole("dialog")).toBeHidden();
+      await page.reload();
+      await expect(button(displayName)).toBeVisible();
+      const saved = await (await request.get("/api/workers/" + name)).json();
+      expect(saved.avatar).toBe(4);
+      expect(saved.role).toBe("Lead engineer");
+      expect(saved.engine).toBe(engine);
+      expect(saved.model).toBe(model);
+      if (!model) continue;
+      await button(displayName).click();
+      await button("New run for " + displayName).click();
+      await page.getByRole("combobox", { name: "Action", exact: true }).selectOption("prompt");
+      await page
+        .getByRole("textbox", { name: "Prompt", exact: true })
+        .fill("Review only. This request must stay behind the gate.");
+      await button("Start run").click();
+      await expect(button("Approve step")).toBeVisible();
+      await expect(page.getByRole("dialog")).toContainText(model);
+      await button("Reject").click();
+      await expect(page.getByRole("dialog")).toContainText("Cancelled");
+      await button("Close").click();
+    }
+  } finally {
+    expect((await request.patch("/api/workers/" + name, { data: original })).status()).toBe(200);
+  }
+});
+
+test("create a project, review a two-worker handoff, inspect usage, reject a rerun and archive", async ({
+  page,
+}) => {
+  test.setTimeout(45000);
+  await office(page);
+  const button = (value: string) => page.getByRole("button", { name: value, exact: true });
+  const name = "Workspace " + randomUUID().slice(0, 8);
+  await button("Projects").click();
+  await button("New project").click();
+  await page.getByLabel("Project name").fill(name);
+  await button("Create project").click();
+  await expect(button("Projects")).toContainText(name);
+  await button("New run").click();
+  await page.getByLabel("Run name").fill("Workspace audit");
+  await page.getByRole("combobox", { name: "Worker", exact: true }).selectOption("Nova");
+  await button("Add step").click();
+  await page.getByRole("combobox", { name: "Worker", exact: true }).last().selectOption("Sage");
+  await page.getByRole("combobox", { name: "Action", exact: true }).last().selectOption("git");
+  await page.getByRole("checkbox").last().check();
+  await button("Start run").click();
+  await expect(button("Approve step")).toBeVisible();
+  await page.getByLabel("Review note").fill("Looks good");
+  await button("Approve step").click();
+  await expect(button("Run again")).toBeVisible();
+  await expect(page.locator(".log").last().locator("pre")).toContainText("##");
+  await expect(page.getByRole("dialog")).toContainText("Looks good");
+  await button("Run again").click();
+  await button("Start run").click();
+  await button("Reject").click();
+  await expect(page.getByRole("dialog")).toContainText("Cancelled");
+  await button("Close").click();
+  await button("Usage").click();
+  await expect(page.locator("tbody tr")).toHaveCount(2);
+  await expect(page.locator(".totals").first()).toContainText("3");
+  await button("Projects").click();
+  await button("Archive " + name).click();
+  await expect(button("Projects")).not.toContainText(name);
 });
