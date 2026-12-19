@@ -237,6 +237,7 @@ export const messageInput = z.strictObject({
 export type Message = z.infer<typeof messageInput>;
 export type Planner = Pick<Message, "engine" | "model">;
 export interface RevisionTarget {
+  status?: RunStatus;
   id: string;
   version: number;
   title: string;
@@ -353,6 +354,7 @@ export const plannerResponse = z.strictObject({
   reply: text.min(1).max(4000),
   proposal: proposalSchema.nullable(),
   revision: revisionSchema.nullish(),
+  targetId: z.uuid().nullish(),
 });
 export const decisionInput = z.strictObject({
   id: z.number().int().positive(),

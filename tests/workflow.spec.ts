@@ -235,6 +235,12 @@ test("refine in chat before approving one runnable proposal", async ({ page }) =
   await expect(page.locator(".plan")).toContainText("Review Git changes");
   await page.getByRole("button", { name: "Approve & start" }).click();
   await expect(page.getByRole("dialog").locator("pre")).toContainText("##");
+  await page.getByRole("button", { name: "Close" }).click();
+  await prompt.fill("Continue the previous work");
+  await prompt.press("Enter");
+  await expect(page.locator(".plan")).toContainText("Follow-up to Project inspection");
+  await page.getByRole("button", { name: "Dismiss" }).click();
+  await expect(page.locator(".plan")).toHaveCount(0);
 });
 
 test("approve a chat revision for a waiting run without starting over", async ({ page, request }) => {
@@ -250,10 +256,18 @@ test("approve a chat revision for a waiting run without starting over", async ({
   ).json();
   try {
     await office(page);
-    await page.getByRole("combobox", { name: "Conversation scope" }).selectOption(run.id);
+    await expect(page.getByText("Active ·", { exact: false }).first()).toBeVisible();
+    await expect(page.getByRole("combobox", { name: "Conversation scope" })).toHaveCount(0);
     const prompt = page.getByRole("textbox", { name: "Message planner" });
     await prompt.fill("Transfer to Atlas");
     await prompt.press("Enter");
+    await expect(page.locator(".plan")).toContainText("Transfer queued work");
+    await expect(page.locator(".plan")).toContainText("Revision check");
+    await prompt.fill("What happens next?");
+    await prompt.press("Enter");
+    await expect(page.getByText("Waiting for your approval.", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Back to proposal · Revision check" }).click();
+    await expect(page.locator(".plan h2")).toBeInViewport();
     await expect(page.locator(".plan")).toContainText("Transfer queued work");
     expect((await (await request.get("/api/runs/" + run.id)).json()).version).toBe(1);
     await page.getByRole("button", { name: "Approve revision" }).click();
@@ -283,4 +297,77 @@ test("an approved file scope creates an isolated checkpoint with a reviewable di
   await page.getByRole("button", { name: "Approve step" }).click();
   await expect(dialog).toContainText("Checkpoint ");
   await expect(dialog).toContainText("+export const count = 2;");
+});
+
+test("ambiguous changes stay in chat until clarified, and separate plans stay separate", async ({
+  page,
+  request,
+}) => {
+  test.skip(!process.env.WF_TEST_PLANNER, "Requires isolated test planner");
+  test.setTimeout(45000);
+  await page.setViewportSize({ width: 1440, height: 1100 });
+  await office(page);
+  const name = "Storefront " + randomUUID().slice(0, 8);
+  const projects = page.getByRole("button", { name: "Projects", exact: true });
+  await projects.click();
+  await page.getByRole("button", { name: "New project", exact: true }).click();
+  await page.getByLabel("Project name").fill(name);
+  const created = page.waitForResponse((res) => res.url().endsWith("/api/projects") && res.status() === 201);
+  await page.getByRole("button", { name: "Create project" }).click();
+  const { id: projectId } = await (await created).json();
+  await expect(projects).toContainText(name);
+  const runs: Run[] = [];
+  try {
+    for (const title of ["Customer app", "Admin app"]) {
+      const response = await request.post("/api/runs", {
+        data: {
+          projectId,
+          title,
+          steps: [{ kind: "overview", runner: "Nova", review: true }],
+        },
+      });
+      expect(response.ok()).toBeTruthy();
+      runs.push(await response.json());
+    }
+    const prompt = page.getByRole("textbox", { name: "Message planner" });
+    const send = async (message: string) => {
+      await prompt.fill(message);
+      await prompt.press("Enter");
+    };
+    await expect(page.getByText(/2 active runs/)).toBeVisible();
+    await send("Transfer to Atlas");
+    await expect(page.getByText(/^Which run\?/)).toBeVisible();
+    await expect(page.locator(".plan")).toHaveCount(0);
+    await page.locator(".conversation").screenshot({
+      path: test.info().outputPath("clarification.png"),
+      animations: "disabled",
+    });
+    await send("Customer app");
+    await expect(page.locator(".plan")).toContainText("Customer app");
+    await page.getByRole("button", { name: "Approve revision" }).scrollIntoViewIfNeeded();
+    await page.locator(".conversation").screenshot({
+      path: test.info().outputPath("revision.png"),
+      animations: "disabled",
+    });
+    await page.getByRole("button", { name: "Approve revision" }).click();
+    await expect(page.getByRole("dialog")).toContainText("Plan v2");
+    await page.getByRole("button", { name: "Close" }).click();
+    await send("Start a separate check");
+    await expect(page.locator(".plan")).toContainText("Proposed plan");
+    await page.getByRole("button", { name: "Dismiss" }).click();
+    await expect(page.locator(".plan")).toHaveCount(0);
+    for (const [i, run] of runs.entries()) {
+      const state = await (await request.get("/api/runs/" + run.id)).json();
+      expect(state.version).toBe(i === 0 ? 2 : 1);
+      expect(state.steps[0].runner).toBe(i === 0 ? "Atlas" : "Nova");
+    }
+  } finally {
+    for (const run of runs) {
+      const state = await (await request.get("/api/runs/" + run.id)).json();
+      await request.post("/api/runs/" + run.id + "/interventions", {
+        data: { action: "reject", step: 1, version: state.version },
+      });
+    }
+    await request.patch("/api/projects/" + projectId, { data: { archived: true } });
+  }
 });

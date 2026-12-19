@@ -422,3 +422,64 @@ test("expired planner requests cannot be claimed and earlier usage is preserved"
   await sendMessage(db, defaultProject, { ...planner, after: stale.id, message: "New message" });
   assert.equal((await nextMessage(db, planner))?.turn.message, "New message");
 });
+
+test("automatic context isolates projects, excludes task contents and separates finished work", async (t) => {
+  const db = await database(t);
+  await db.migrate.latest();
+  const planner = { engine: "cli" as const, model: "fixture" };
+  const owner = randomUUID();
+  const done = await enqueue(db, { kind: "git", runner: "Nova" });
+  await claim(db, "Nova", owner);
+  await finish(db, "Nova", owner, done.id, completed);
+  const [other] = await db("projects").insert({ name: "Private" }).returning("*");
+  const outside = await enqueue(db, { projectId: other.id, kind: "overview", runner: "Atlas" });
+  const waiting = await enqueue(db, { kind: "todos", runner: "Pixel" });
+  await db("tasks")
+    .where({ id: waiting.id })
+    .update({ prompt: "private prompt", files: ["private.ts"], output: "private output" });
+  await db("runners").where({ name: "Sage" }).update({ heartbeat: db.fn.now(), capabilities: { planner } });
+  await sendMessage(db, defaultProject, { ...planner, after: 0, message: "Change the assignment" });
+  const result = await nextMessage(db, planner);
+  assert.ok(result);
+  const { context, targets } = result;
+  assert.deepEqual(
+    context.activeRuns.map((r) => r.id),
+    [waiting.runId],
+  );
+  assert.equal(context.lastCompleted.id, done.runId);
+  assert.equal(targets[0].tasks[0].prompt, "private prompt");
+  assert.ok(!JSON.stringify(context).includes(outside.runId));
+  assert.doesNotMatch(JSON.stringify(context), /private prompt|private\.ts|private output|verified/);
+});
+
+test("a question keeps the last card actionable only after the reply is ready", async (t) => {
+  const db = await database(t);
+  await db.migrate.latest();
+  const planner = { engine: "cli" as const, model: "fixture" };
+  await db("runners").update({ heartbeat: db.fn.now(), capabilities: { planner } });
+  const [card] = await db("turns")
+    .insert({
+      ...planner,
+      projectId: defaultProject,
+      status: "answered",
+      message: "Check Git",
+      proposal: {
+        title: "Audit",
+        team: [
+          { displayName: "Nova", role: "Auditor", avatar: 1, engine: "local", model: null, instructions: "" },
+        ],
+        steps: [{ worker: "Nova", kind: "git" }],
+      },
+    })
+    .returning("*");
+  const question = await sendMessage(db, defaultProject, {
+    ...planner,
+    after: card.id,
+    message: "What will happen?",
+  });
+  const approve = () => decide(db, defaultProject, { decision: "approve", id: card.id });
+  await assert.rejects(approve(), WorkflowConflict);
+  await db("turns").where({ id: question.id }).update({ status: "answered", reply: "A Git check." });
+  assert.ok((await approve()).runId);
+  await assert.rejects(approve(), WorkflowConflict);
+});

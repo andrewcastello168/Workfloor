@@ -43,7 +43,14 @@ export async function decide(db: Knex, projectId: string, decision: Decision) {
       .where({ id: projectId, archived: false })
       .forUpdate()
       .first();
-    const turn = await tx("turns").where({ projectId }).orderBy("id", "desc").forUpdate().first();
+    // Informational replies leave the last card open. A newer card or an
+    // in-flight request must prevent approval of the older proposal.
+    const turn = await tx("turns")
+      .where({ projectId })
+      .andWhere((q) => q.whereNot("status", "answered").orWhereNotNull("proposal").orWhereNotNull("revision"))
+      .orderBy("id", "desc")
+      .forUpdate()
+      .first();
     if (
       !project ||
       (!turn?.proposal && !turn?.revision) ||

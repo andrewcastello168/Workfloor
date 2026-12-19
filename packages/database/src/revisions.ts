@@ -1,6 +1,7 @@
 import type { Knex } from "knex";
 import {
   actions,
+  finished,
   revisionSchema,
   isFinished,
   type Project,
@@ -13,14 +14,26 @@ import { reconcile } from "./graph";
 import { WorkflowConflict } from "./workflows";
 import { resolveTeam } from "./proposals";
 
-export async function readTarget(tx: Knex, project: Project, id: string): Promise<RevisionTarget> {
-  const run: Run | undefined = await tx("runs").where({ projectId: project.id, id }).first();
-  if (!run || isFinished(run.status))
-    throw new WorkflowConflict("This run is no longer active. Choose another run.");
-  const tasks = await tx("tasks")
-    .where({ runId: id })
+// Snapshot current work while the runner claims a message. Release all locks
+// before calling a provider. Approval checks the selected run again.
+export async function activeTargets(tx: Knex, project: Project, id?: string) {
+  const query = tx("runs")
+    .where({ projectId: project.id })
+    .whereNotIn("status", [...finished])
+    .orderBy("id")
+    .select("id", "version", "title", "status")
+    .forShare();
+  if (id) query.where({ id });
+  const runs: Pick<Run, "id" | "version" | "title" | "status">[] = await query;
+  if (!runs.length) return [];
+  const tasks: (RevisionTarget["tasks"][number] & { runId: string })[] = await tx("tasks")
+    .whereIn(
+      "runId",
+      runs.map((run) => run.id),
+    )
     .orderBy("step")
     .select(
+      "runId",
       "step",
       "runner",
       "kind",
@@ -34,11 +47,23 @@ export async function readTarget(tx: Knex, project: Project, id: string): Promis
       "review",
       "includePrevious",
     );
-  const team = await tx("runners")
+  const team: RevisionTarget["team"] = await tx("runners")
     .whereIn("name", project.team)
     .orderBy("name")
     .select("name", "displayName", "role", "engine", "model");
-  return { id, version: run.version, title: run.title, tasks, team };
+  const grouped = new Map<string, RevisionTarget["tasks"]>();
+  for (const { runId, ...task } of tasks) {
+    const steps = grouped.get(runId) ?? [];
+    steps.push(task);
+    grouped.set(runId, steps);
+  }
+  return runs.map((run) => ({ ...run, tasks: grouped.get(run.id) ?? [], team }));
+}
+
+export async function readTarget(tx: Knex, project: Project, id: string): Promise<RevisionTarget> {
+  const [run] = await activeTargets(tx, project, id);
+  if (!run) throw new WorkflowConflict("This run is no longer active. Send a follow-up instead.");
+  return run;
 }
 
 // Project and proposal have already been locked. Lock the run before validating

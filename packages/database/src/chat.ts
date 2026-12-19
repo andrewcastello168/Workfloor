@@ -1,7 +1,7 @@
 import type { Knex } from "knex";
 import { type Planner, type Turn, type Message } from "@workfloor/shared";
 import { WorkflowConflict } from "./workflows";
-import { readTarget } from "./revisions";
+import { activeTargets, readTarget } from "./revisions";
 import { expired } from "./queue";
 export async function availablePlanner(db: Knex) {
   const row = await db("runners")
@@ -65,15 +65,58 @@ export async function nextMessage(db: Knex, planner: Planner) {
       .where({ projectId: project.id, status: "answered" })
       .where("id", "<", turn.id)
       .orderBy("id", "desc")
-      .select("message", "reply", "proposal", "revision", "decision")
+      .select(
+        "message",
+        "reply",
+        "proposal",
+        "revision",
+        "decision",
+        "runId",
+        tx.raw(`target ->> 'id' AS "targetId"`),
+      )
       .limit(8);
     const team = await tx("runners")
       .whereIn("name", project.team)
       .select("displayName", "role", "engine", "model");
+    const targets = turn.target ? [turn.target] : await activeTargets(tx, project);
+    const recent = await tx("runs")
+      .where({ projectId: project.id, status: "completed" })
+      .orderBy("updatedAt", "desc")
+      .first("id", "title", "version", "total");
+    const lastCompleted = recent
+      ? {
+          ...recent,
+          steps: await tx("tasks")
+            .where({ runId: recent.id, retired: false })
+            .orderBy("step")
+            .select("step", "kind", "status"),
+        }
+      : null;
     return {
       turn,
+      targets,
       workspace: project.workspace,
       context: {
+        // Automatic routing only needs task metadata. Keep user-written task
+        // prompts, file lists and execution results out of the automatic lookup.
+        activeRuns: targets.map(({ id, title, version, tasks, team: members, status }) => ({
+          id,
+          title,
+          version,
+          status,
+          tasks: tasks.map(({ step, kind, status, runner, engine, model, dependsOn, retired, review }) => ({
+            step,
+            kind,
+            status,
+            engine,
+            model,
+            dependsOn,
+            retired,
+            review,
+            worker: members.find((member) => member.name === runner)?.displayName ?? runner,
+          })),
+        })),
+        lastCompleted,
         target: turn.target,
         project: project.name,
         description: project.description,

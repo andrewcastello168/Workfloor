@@ -4,7 +4,7 @@ WORKFLOOR is a local, single-user workspace for coordinating checks and optional
 
 ![Conversation, activity log and office after six local checks](docs/screenshots/conversation.png)
 
-[Proposal card](docs/screenshots/proposal.png) · [Mobile](docs/screenshots/mobile.png) · [Step review](docs/screenshots/review.png)
+[Proposal card](docs/screenshots/proposal.png) · [Mobile](docs/screenshots/mobile.png) · [Step review](docs/screenshots/review.png) · [Clarification](docs/screenshots/clarification.png) · [Revision](docs/screenshots/revision.png)
 
 The conversation screenshots use a test-only CLI fixture for planner responses. The local checks ran on the repository.
 
@@ -122,7 +122,22 @@ For a production smoke test, stop `pnpm dev`, run `pnpm build` and launch the th
 
 ## Project conversation
 
-Enable an existing model with `WORKFLOOR_PLANNER=cli/<model>` or `api/<model>` on the runner. No manual worker configuration is required. The Send button authorizes a planning request to the displayed provider. Each request includes the message, project name and description, team profiles and the last eight answered turns. Codex can also read the selected checkout. Keep private data out of these inputs. The office shows the latest 50 turns. A planner without credentials stays unavailable, and local checks remain accessible through **New run**. Requests time out after two minutes. Interrupted requests are never retried automatically.
+Enable an existing model with `WORKFLOOR_PLANNER=cli/<model>` or `api/<model>` on the runner. No manual worker configuration is required. The Send button authorizes a planning request to the displayed provider. Each request includes the message, project name and description, team profiles, up to eight answered turns (including proposal content and decisions), active run summaries and a summary of the most recently completed run in that project. Codex can also read the selected checkout. Keep private data out of these inputs. The office shows the latest 50 turns. A planner without credentials stays unavailable, and local checks remain accessible through **New run**. Requests time out after two minutes. Interrupted requests are never retried automatically.
+
+### One chat per project
+
+Start with a message in **Planner**. The same text box handles questions, plans and changes while work is running.
+
+| What you send | What to expect |
+| --- | --- |
+| “Check the project structure and review Git changes.” | The planner asks for any missing details or proposes a team and steps. |
+| “Use Atlas for the second step.” | Refine the pending proposal before you select **Approve & start**. |
+| “How far along are we?” | Get a reply. Use **Back to proposal** to return to a pending card. |
+| “Move the remaining checks to Nova.” | Review a revision for the relevant active run. If several runs could match, the planner is instructed to ask which one. Reply with the name in chat. |
+| “Start a separate dependency review.” | Review a separate proposal, even if another run is active. |
+| “Now add a follow-up check.” | After completion, review a new plan for additional work. The finished run stays in history. |
+
+The configured model interprets your message. Check the title, version and affected steps on the card before approval. Correct misunderstandings in chat. Sending a message never starts work or changes the running plan. A new card supersedes the previous one. While a response is pending, approval is blocked.
 
 ## Approving plans
 
@@ -136,7 +151,7 @@ Each coding task uses its own full local Git clone, excludes uncommitted changes
 
 ## Changing an active run
 
-Select **Conversation scope → Revise** and choose the run. Sending shares the task prompts, status, dependencies and file names with the configured planner. Outputs and checkpoints stay out of the revision request. Review one consolidated card. **Keep current plan** dismisses the suggestion. **Approve revision** locks the latest run and rejects stale versions, started assignments, invalid dependencies or abandoned responsibilities. No other run is restarted.
+Send a follow-up in the same chat. The active run label opens its details. Automatic context includes run IDs, titles, versions, status, task types, assignments, dependencies, review flags and runtime metadata. The lookup excludes task prompts, file paths, outputs and checkpoints. Text and paths in recent chat or proposal history may still be shared. API clients that explicitly supply `targetId` also share that run’s task prompts and file names. A revision must identify one of the project’s active runs from the planning snapshot. Review the consolidated card. **Keep current plan** dismisses the suggestion. **Approve revision** locks the latest run and rejects stale versions, started assignments, invalid dependencies or abandoned responsibilities. No other run is restarted.
 
 A revision may add members, change future task roles and models, replace queued tasks, explicitly retire them or append work up to 32 numbered slots. Revised prompt tasks return to approval. Removing a member requires resolving queued duties across the project. Already running tasks finish on the original worker. Completed tasks retain output, tokens and checkpoint references. Rework should be appended as new tasks. Each approved revision records before and after state. For a revised run, send its current `version` with step interventions.
 
