@@ -176,6 +176,9 @@ export const messageInput = z.strictObject({
 export type Message = z.infer<typeof messageInput>;
 export type Planner = Pick<Message, "engine" | "model">;
 export type Turn = Planner & {
+  proposal: Proposal | null;
+  decision: Decision["decision"] | null;
+  runId: string | null;
   id: number;
   projectId: string;
   message: string;
@@ -188,4 +191,48 @@ export interface Conversation {
   turns: Turn[];
   planner?: Planner;
   usage: { input: string | null; output: string | null; reported: string };
+}
+
+const plannedStep = z.strictObject({
+  worker: text.min(1).max(18),
+  kind: z.enum(Object.keys(actions) as (keyof typeof actions)[]),
+  prompt: text.max(6000).default(""),
+  includePrevious: z.boolean().default(false),
+  review: z.boolean().default(false),
+});
+export const proposalSchema = z
+  .strictObject({
+    title,
+    team: z.array(workerInput).min(1).max(8),
+    steps: z.array(plannedStep).min(1).max(8),
+  })
+  .refine((p) => {
+    const names = p.team.map((w) => w.displayName.toLowerCase());
+    return (
+      new Set(names).size === names.length &&
+      p.steps.every((s, i) => {
+        const w = p.team.find((w) => w.displayName === s.worker);
+        return (
+          w &&
+          (s.kind === "prompt"
+            ? w.engine !== "local" && !!s.prompt && (i > 0 || !s.includePrevious)
+            : !s.prompt && !s.includePrevious)
+        );
+      })
+    );
+  });
+export type Proposal = z.infer<typeof proposalSchema>;
+export const plannerResponse = z.strictObject({
+  reply: text.min(1).max(4000),
+  proposal: proposalSchema.nullable(),
+});
+export const decisionInput = z.strictObject({
+  id: z.number().int().positive(),
+  decision: z.enum(["approve", "dismiss"]),
+});
+export type Decision = z.infer<typeof decisionInput>;
+export function permission(kind: keyof typeof actions, engine: Engine) {
+  if (kind === "prompt")
+    return engine === "cli" ? "Read workspace and send context via Codex" : "Send prompt to OpenAI";
+  return kind === "tests" || kind === "types" ? "Execute repository checks" : "Read workspace";
 }

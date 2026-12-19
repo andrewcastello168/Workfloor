@@ -214,3 +214,18 @@ test("a planner clarification persists across reloads", async ({ page }) => {
   await page.reload();
   await expect(page.getByText("Which sign-in method do you prefer?", { exact: true }).last()).toBeVisible();
 });
+
+test("refine in chat before approving one runnable proposal", async ({ page }) => {
+  test.skip(!process.env.WF_TEST_PLANNER, "Requires isolated test planner");
+  await office(page);
+  const prompt = page.getByRole("textbox", { name: "Message planner" });
+  await prompt.fill("Inspect project");
+  await prompt.press("Enter");
+  await expect(page.locator(".plan")).toContainText("Analyze project structure");
+  await page.getByRole("button", { name: "Refine in chat" }).click();
+  await prompt.fill("Use Git instead");
+  await prompt.press("Enter");
+  await expect(page.locator(".plan")).toContainText("Review Git changes");
+  await page.getByRole("button", { name: "Approve & start" }).click();
+  await expect(page.getByRole("dialog").locator("pre")).toContainText("##");
+});

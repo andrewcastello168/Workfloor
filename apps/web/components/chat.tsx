@@ -3,9 +3,10 @@ import { ArrowUp, Sparkles } from "lucide-react";
 import { engines, type Conversation, type Project } from "@workfloor/shared";
 import { useQuery, useAction } from "@/lib/query";
 import { api } from "@/lib/live";
+import { PlanCard } from "./proposal";
 import { Button } from "./ui/button";
 
-export function Chat({ project }: { project: Project }) {
+export function Chat({ project, show }: { project: Project; show: (id: string) => void }) {
   const path = "projects/" + project.id + "/chat";
   const [version, refresh] = useState(0);
   const { data, error } = useQuery<Conversation>(path, version);
@@ -39,6 +40,13 @@ export function Chat({ project }: { project: Project }) {
             <p className={turn.status === "failed" ? "text-red-700" : ""}>
               {turn.reply || (turn.status === "queued" ? "Waiting for runner…" : "Planning…")}
             </p>
+            <PlanCard
+              turn={turn}
+              project={project}
+              latest={last?.id === turn.id}
+              refresh={() => refresh((v) => v + 1)}
+              show={show}
+            />
             {turn.inputTokens !== null && (
               <small>
                 {turn.inputTokens} input · {turn.outputTokens} output tokens

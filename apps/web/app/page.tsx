@@ -164,7 +164,9 @@ export default function Home() {
             <strong>Review →</strong>
           </button>
         )}
-        {office && project && <Chat key={project.id} project={project} />}
+        {office && project && (
+          <Chat key={project.id} project={project} show={(id) => setPanel({ type: "run", id })} />
+        )}
         {office && <Office floor={scoped} select={select} animate={animate} />}
         {project ? (
           <div className={office ? "cards" : ""}>

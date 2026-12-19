@@ -120,3 +120,7 @@ For a production smoke test, stop `pnpm dev`, run `pnpm build` and launch the th
 ## Project conversation
 
 Enable an existing model with `WORKFLOOR_PLANNER=cli/<model>` or `api/<model>` on the runner. No manual worker configuration is required. The Send button authorizes a planning request to the displayed provider. Each request includes the message, project name and description, team profiles and the last eight answered turns. Codex can also read the selected checkout. Keep private data out of these inputs. The office shows the latest 50 turns. A planner without credentials stays unavailable, and local checks remain accessible through **New run**. Requests time out after two minutes. Interrupted requests are never retried automatically.
+
+## Approving plans
+
+The planner can ask questions or return a typed plan. Review the proposed profiles, exact step inputs, permissions and execution order in chat. Refine by sending another message. Only the latest proposal can start a run. Dismissing a proposal has no effect on existing work. Approval creates any new profiles, applies project membership and queues the plan in one transaction. Prompt steps retain a separate data-sharing confirmation. Unsupported model requests and invalid structured responses fail closed.

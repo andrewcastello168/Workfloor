@@ -17,6 +17,7 @@ import {
   nextMessage,
   sendMessage,
   conversation,
+  decide,
 } from "@workfloor/database";
 import { defaultProject, runInput } from "@workfloor/shared";
 
@@ -221,4 +222,38 @@ test("planner turns require the advertised provider and are claimed only once", 
   assert.equal(claims.filter(Boolean).length, 1);
   assert.equal((await conversation(db, defaultProject)).turns[0].id, turn.id);
   assert.equal(await db("runs").first(), undefined);
+});
+
+test("superseded and duplicate proposal approvals cannot enqueue work", async (t) => {
+  const db = await database(t);
+  await db.migrate.latest();
+  const proposal = {
+    title: "Audit",
+    team: [
+      { displayName: "Emma", role: "Auditor", instructions: "", engine: "local", model: null, avatar: 1 },
+    ],
+    steps: [{ worker: "Emma", kind: "git" }],
+  };
+  const insert = async () =>
+    (
+      await db("turns")
+        .insert({
+          projectId: defaultProject,
+          engine: "cli",
+          model: "test",
+          message: "inspect",
+          status: "answered",
+          proposal,
+        })
+        .returning("*")
+    )[0];
+  const previous = await insert();
+  const current = await insert();
+  const approve = (id: number) => decide(db, defaultProject, { id, decision: "approve" });
+  await assert.rejects(approve(previous.id), WorkflowConflict);
+  assert.equal(await db("runs").first(), undefined);
+  const results = await Promise.allSettled([approve(current.id), approve(current.id)]);
+  assert.equal(results.filter((r) => r.status === "fulfilled").length, 1);
+  assert.equal((await db("runs")).length, 1);
+  assert.ok(await db("runners").where({ displayName: "Emma" }).first());
 });
