@@ -6,22 +6,24 @@ import { type Kind } from "@workfloor/shared";
 const excluded = new Set(["node_modules", "dist", "coverage", "test-results", "playwright-report"]);
 const maxOutput = 32_768;
 
-async function sources(root: string, relative = ""): Promise<string[]> {
+async function sources(root: string, signal: AbortSignal, relative = ""): Promise<string[]> {
+  signal.throwIfAborted();
   const list: string[] = [];
   for (const item of await readdir(path.join(root, relative), { withFileTypes: true })) {
     if (item.name.startsWith(".") || excluded.has(item.name)) continue;
     const filename = path.join(relative, item.name);
-    if (item.isDirectory()) list.push(...(await sources(root, filename)));
+    if (item.isDirectory()) list.push(...(await sources(root, signal, filename)));
     else if (item.isFile() && /\.(tsx?|jsx?|css|mjs)$/.test(item.name)) list.push(filename);
   }
   return list;
 }
 
 // Only local executables and fixed arguments. No shell or user-provided command line.
-function command(cwd: string, executable: string, args: string[]) {
+function command(signal: AbortSignal, cwd: string, executable: string, args: string[]) {
   return new Promise<string>((resolve, reject) => {
     const child = spawn(executable, args, {
       cwd,
+      signal,
       timeout: 120_000,
       stdio: ["ignore", "pipe", "pipe"],
       env: { PATH: process.env.PATH, CI: "true", NO_COLOR: "1" },
@@ -42,18 +44,23 @@ function command(cwd: string, executable: string, args: string[]) {
 
 const workspaces = ["packages/shared", "packages/database", "apps/runner", "apps/api", "apps/web"];
 
-async function run(root: string, kind: Kind): Promise<string> {
+async function run(root: string, kind: Kind, signal: AbortSignal): Promise<string> {
   switch (kind) {
     case "types": {
       const results = [];
       for (const project of workspaces) {
-        await command(root, process.execPath, ["node_modules/typescript/bin/tsc", "-p", project, "--noEmit"]);
+        await command(signal, root, process.execPath, [
+          "node_modules/typescript/bin/tsc",
+          "-p",
+          project,
+          "--noEmit",
+        ]);
         results.push("✓ " + project);
       }
       return "TypeScript checks passed.\n\n" + results.join("\n");
     }
     case "tests":
-      return command(root, process.execPath, [
+      return command(signal, root, process.execPath, [
         "--import",
         "tsx",
         "--test",
@@ -61,7 +68,7 @@ async function run(root: string, kind: Kind): Promise<string> {
         "apps/runner/test/*.test.ts",
       ]);
     case "git":
-      return await command(root, "git", ["--no-optional-locks", "status", "--short", "--branch"]);
+      return await command(signal, root, "git", ["--no-optional-locks", "status", "--short", "--branch"]);
     case "dependencies": {
       const list = [];
       for (const workspace of workspaces) {
@@ -77,7 +84,7 @@ async function run(root: string, kind: Kind): Promise<string> {
       return list.join("\n\n");
     }
     case "overview": {
-      const files = await sources(root);
+      const files = await sources(root, signal);
       const summary = workspaces.map(
         (workspace) =>
           workspace + "  " + files.filter((file) => file.startsWith(workspace + path.sep)).length,
@@ -88,8 +95,8 @@ async function run(root: string, kind: Kind): Promise<string> {
     }
     case "todos": {
       const matches: string[] = [];
-      for (const file of await sources(root)) {
-        const source = await readFile(path.join(root, file), "utf8");
+      for (const file of await sources(root, signal)) {
+        const source = await readFile(path.join(root, file), { encoding: "utf8", signal });
         source.split("\n").forEach((line, index) => {
           if (/^\s*(?:\/\/|\/\*+|\*)\s*(TODO|FIXME)\b/.test(line))
             matches.push(file + ":" + (index + 1) + " " + line.trim());
@@ -100,9 +107,9 @@ async function run(root: string, kind: Kind): Promise<string> {
   }
 }
 
-export async function execute(root: string, kind: Kind) {
+export async function execute(root: string, kind: Kind, signal: AbortSignal = new AbortController().signal) {
   try {
-    const output = await run(root, kind);
+    const output = await run(root, kind, signal);
     return { status: "completed" as const, output: output.slice(0, maxOutput) };
   } catch (error) {
     return { status: "failed" as const, output: String(error).slice(0, maxOutput) };

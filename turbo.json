@@ -1,46 +1,42 @@
 {
   "$schema": "https://turbo.build/schema.json",
-  "globalDependencies": [
-    "tsconfig.base.json"
-  ],
-  "globalPassThroughEnv": [
-    "DATABASE_URL",
-    "API_PORT",
-    "NEXT_TELEMETRY_DISABLED",
-    "WORKFLOOR_ROOT"
-  ],
+  "globalDependencies": ["tsconfig.base.json"],
+  "globalPassThroughEnv": ["DATABASE_URL", "API_PORT", "NEXT_TELEMETRY_DISABLED", "WORKFLOOR_ROOT"],
   "tasks": {
     "build": {
-      "dependsOn": [
-        "^build"
-      ],
-      "outputs": [
-        "dist/**",
-        ".next/**",
-        "!.next/cache/**",
-        "!.next/dev/**"
-      ],
+      "dependsOn": ["^build"],
+      "outputs": ["dist/**", ".next/**", "!.next/cache/**", "!.next/dev/**"],
       "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/.env"],
-      "env": [
-        "API_PORT"
-      ]
+      "env": ["API_PORT"]
     },
     "typecheck": {
-      "dependsOn": [
-        "^build"
-      ]
+      "dependsOn": ["^build"]
     },
     "dev": {
-      "dependsOn": [
-        "^build"
-      ],
+      "dependsOn": ["^build"],
       "cache": false,
       "persistent": true
     },
+    "@workfloor/runner#dev": {
+      "dependsOn": ["^build"],
+      "cache": false,
+      "persistent": true,
+      "passThroughEnv": [
+        "OPENAI_API_KEY",
+        "WORKFLOOR_API_MODELS",
+        "WORKFLOOR_CLI_MODELS",
+        "WORKFLOOR_CODEX_BIN",
+        "WORKFLOOR_WORKSPACES",
+        "CODEX_HOME",
+        "NODE_USE_ENV_PROXY",
+        "HTTPS_PROXY",
+        "HTTP_PROXY",
+        "NO_PROXY",
+        "SSL_CERT_FILE"
+      ]
+    },
     "test": {
-      "dependsOn": [
-        "^build"
-      ],
+      "dependsOn": ["^build"],
       "outputs": []
     }
   }
