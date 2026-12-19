@@ -95,7 +95,7 @@ export async function finish(db: Knex, runner: Runner, owner: string, id: string
     if (run.status !== "running" || run.step !== task.step) return 0;
     await tx("tasks")
       .where({ id })
-      .update({ ...result, finishedAt: tx.fn.now() });
+      .update({ ...result, output: result.output.replaceAll("\0", "\uFFFD"), finishedAt: tx.fn.now() });
     if (result.status === "failed" || run.total === run.step) {
       await stopPending(tx, run.id);
       await updateRun(tx, run.id, result.status, run.step);

@@ -62,6 +62,19 @@ test("competing owners, lease recovery and stale results", async (t) => {
   assert.equal(await db.schema.hasTable("tasks"), false);
 });
 
+test("binary bytes in command output cannot trap a check in the retry queue", async (t) => {
+  const db = await database(t);
+  await db.migrate.latest();
+  const owner = randomUUID();
+  const task = await enqueue(db, { kind: "tests", runner: "Nova" });
+  assert.ok(await claim(db, "Nova", owner));
+  await finish(db, "Nova", owner, task.id, { ...completed, output: "a\0b" });
+  const run = await details(db, task.runId);
+  assert.equal(run.status, "completed");
+  assert.equal(run.steps[0].output, "a\uFFFDb");
+  assert.equal(await claim(db, "Nova", owner), undefined);
+});
+
 test("ordered handoff, pause, explicit approval, snapshot settings and metered usage", async (t) => {
   const db = await database(t);
   await db.migrate.latest();

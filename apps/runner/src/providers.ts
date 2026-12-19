@@ -58,7 +58,9 @@ function answer(text: string, meter?: Meter): Result {
     Number.isSafeInteger(input) &&
     Number.isSafeInteger(output) &&
     input >= 0 &&
-    output >= 0
+    input <= 2147483647 &&
+    output >= 0 &&
+    output <= 2147483647
   ) {
     result.inputTokens = input;
     result.outputTokens = output;

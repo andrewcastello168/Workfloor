@@ -10,10 +10,13 @@ import { snapshot } from "@workfloor/database";
 
 function localRequest(req: IncomingMessage) {
   const host = req.headers.host ?? "";
-  if (!/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host)) return false;
-  if (req.headers["sec-fetch-site"] === "cross-site") return false;
+  const forwarded = req.headers["x-forwarded-host"] ?? host;
+  const local = /^(localhost|127\.0\.0\.1)(:\d+)?$/;
+  if (typeof forwarded !== "string" || !local.test(host) || !local.test(forwarded)) return false;
+  const site = req.headers["sec-fetch-site"];
+  if (site && site !== "same-origin" && site !== "none") return false;
   const origin = req.headers.origin;
-  return !origin || /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
+  return !origin || origin === "http://" + forwarded || origin === "https://" + forwarded;
 }
 
 // One snapshot per tick for all clients, even with several tabs open.

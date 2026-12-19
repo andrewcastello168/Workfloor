@@ -28,15 +28,17 @@ export type RunStatus = keyof typeof statusLabels;
 export type Status = Exclude<RunStatus, "review" | "paused">;
 export const isFinished = (status: RunStatus) => finished.some((s) => s === status);
 
-const title = z.string().trim().min(1).max(80);
+// PostgreSQL text columns reject U+0000.
+const text = z.string().trim().refine((value) => !value.includes("\0"));
+const title = text.min(1).max(80);
 const runner = z.enum(runners);
 const model = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/);
 export const workerInput = z
   .strictObject({
-    displayName: z.string().trim().min(1).max(18),
-    role: z.string().trim().min(1).max(48),
+    displayName: text.min(1).max(18),
+    role: text.min(1).max(48),
     avatar: z.number().int().min(0).max(4),
-    instructions: z.string().trim().max(1500),
+    instructions: text.max(1500),
     engine: z.enum(["local", "cli", "api"]),
     model: model.nullable(),
   })
@@ -53,8 +55,8 @@ export interface Worker extends Omit<WorkerInput, "instructions"> {
 }
 
 export const projectInput = z.strictObject({
-  name: z.string().trim().min(1).max(42),
-  description: z.string().trim().max(250).default(""),
+  name: text.min(1).max(42),
+  description: text.max(250).default(""),
   workspace: z
     .string()
     .regex(/^[a-zA-Z0-9_-]{1,32}$/)
@@ -74,19 +76,19 @@ const stepInput = z
     runner,
     kind: z.enum(Object.keys(actions) as (keyof typeof actions)[]),
     review: z.boolean().default(false),
-    prompt: z.string().trim().max(6000).default(""),
+    prompt: text.max(6000).default(""),
     includePrevious: z.boolean().default(false),
   })
   .refine((s) => (s.kind === "prompt" ? s.prompt.length > 0 : !s.prompt && !s.includePrevious));
 export const runInput = z
   .strictObject({ projectId: z.uuid(), title, steps: z.array(stepInput).min(1).max(8) })
-  .refine((r) => !r.steps[0].includePrevious);
+  .refine((r) => !r.steps[0]?.includePrevious);
 export type RunInput = z.infer<typeof runInput>;
 export type StepInput = RunInput["steps"][number];
 export const intervention = z.strictObject({
   action: z.enum(["approve", "reject", "pause", "resume", "cancel"]),
   step: z.number().int().min(1).max(8),
-  note: z.string().trim().max(1000).default(""),
+  note: text.max(1000).default(""),
 });
 export type Intervention = z.infer<typeof intervention>;
 
