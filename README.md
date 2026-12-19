@@ -183,6 +183,10 @@ A revision may add members, change future task roles and models, replace queued 
 
 ## Live office
 
+**Loft** fits four desks on two levels, with the team’s tasks and approvals one tap away at the round meeting table. Tap a pending approval to open its run for review. The table never approves work. Tap an idle worker to open the profile. Tap the sleeping cat for a small reaction. **Classic** keeps the original horizontal office. The layout preference stays in the browser and is shared by project previews. Switching layouts resets zoom and leaves tasks, approvals and assignments unchanged.
+
+[Mobile loft](docs/screenshots/loft-mobile.png) · [Night view](docs/screenshots/loft-night.png)
+
 The office follows the selected project. Switch rooms above the desks for teams larger than four. Workers finishing an assignment after removal stay visible until they finish. The activity strip opens a history of task starts, completions, failures, approvals and handoffs. Migration 009 logs transitions in the same database transaction as the task update. The office shows up to 24 project events from the latest 128 workspace events. The typing animation requires a running task and an online desk. Fast tasks can complete between frames and still appear in the activity history.
 
 ### Full isolated system check

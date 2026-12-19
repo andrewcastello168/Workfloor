@@ -11,8 +11,9 @@ import {
   Monitor,
 } from "lucide-react";
 import { defaultProject, isFinished, engines, type Floor, type Project } from "@workfloor/shared";
-import { person, spots } from "@/lib/art/people";
-import { room, cat, display } from "@/lib/art/room";
+import { person } from "@/lib/art/people";
+import { layouts } from "@/lib/art/layouts";
+import { cat, display } from "@/lib/art/room";
 import { useAction } from "@/lib/query";
 import { api } from "@/lib/live";
 import { Button } from "./ui/button";
@@ -21,15 +22,19 @@ function Cover({ avatars, night }: { avatars: string; night: boolean }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const ctx = canvas.current!.getContext("2d")!;
-    ctx.drawImage(room(night), 0, 0);
+    const { width, height, background, spots, petX, petY } =
+      layouts[localStorage.getItem("officeLayout") === "Classic" ? "Classic" : "Loft"];
+    ctx.canvas.width = width;
+    ctx.canvas.height = height;
+    ctx.drawImage(background(night), 0, 0);
     for (const [i, v] of Array.from(avatars).entries()) {
       const { x, y, left } = spots[i];
       ctx.drawImage(person(Number(v)), x - 16, y);
       ctx.drawImage(display(false, 0), x + (left ? -30 : 30) - 14, y + 17);
     }
-    ctx.drawImage(cat(false), 301, 150);
+    ctx.drawImage(cat(false), petX, petY);
   }, [avatars, night]);
-  return <canvas width={640} height={196} aria-hidden ref={canvas} className="cover" />;
+  return <canvas width={480} height={344} aria-hidden ref={canvas} className="cover" />;
 }
 export function ProjectHome({
   floor,

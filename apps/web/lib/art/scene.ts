@@ -1,7 +1,8 @@
 import { Application, Sprite, Texture } from "pixi.js";
 import { type Runner } from "@workfloor/shared";
-import { room, display, cat } from "./room";
-import { person, spots } from "./people";
+import { display, cat } from "./room";
+import { layouts, type Layout } from "./layouts";
+import { person } from "./people";
 
 export type Activity = {
   ids: Runner[];
@@ -11,14 +12,16 @@ export type Activity = {
   avatars: number[];
   online: Runner[];
   review: Runner[];
+  pet: boolean;
 };
 
-export async function drawOffice(canvas: HTMLCanvasElement, current: () => Activity) {
+export async function drawOffice(canvas: HTMLCanvasElement, current: () => Activity, layout: Layout) {
+  const { width, height, spots, background: paint, petX, petY } = layouts[layout];
   const app = new Application();
   await app.init({
     canvas,
-    width: 640,
-    height: 196,
+    width,
+    height,
     antialias: false,
     preference: "canvas",
     autoStart: false,
@@ -37,7 +40,7 @@ export async function drawOffice(canvas: HTMLCanvasElement, current: () => Activ
     return item;
   }
 
-  const rooms = [texture(room(false)), texture(room(true))];
+  const rooms = [texture(paint(false)), texture(paint(true))];
   const background = place(rooms[0], 0, 0);
   const faces = Array.from({ length: 5 }, (_, i) =>
     [person(i), person(i, true), person(i, false, true)].map(texture),
@@ -52,7 +55,7 @@ export async function drawOffice(canvas: HTMLCanvasElement, current: () => Activ
     return { character, monitor };
   });
   const pets = [texture(cat(false)), texture(cat(true))];
-  const pet = place(pets[0], 301, 150);
+  const pet = place(pets[0], petX, petY);
   let tick = 0;
   let previous: Activity | undefined;
   function update() {
@@ -61,7 +64,7 @@ export async function drawOffice(canvas: HTMLCanvasElement, current: () => Activ
     previous = activity;
     const { running, animate } = activity;
     const frame = animate ? ++tick : 0;
-    pet.texture = pets[frame % 54 >= 48 ? 1 : 0];
+    pet.texture = pets[activity.pet || frame % 54 >= 48 ? 1 : 0];
     background.texture = rooms[Number(activity.night)];
     crew.forEach(({ character, monitor }, i) => {
       character.visible = monitor.visible = !!activity.ids[i];

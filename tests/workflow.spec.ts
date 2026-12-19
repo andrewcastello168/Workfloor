@@ -93,6 +93,89 @@ test("mobile zoom, day and night, reduced motion and expansion", async ({ page }
   await expect(page.getByRole("checkbox")).not.toBeChecked();
 });
 
+test("Loft on mobile shows every desk, lets you pet the cat and remembers Classic", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 820 });
+  await office(page);
+  const canvas = page.getByLabel("Live pixel office");
+  const view = page.locator(".office-shell");
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const ready = () =>
+    expect
+      .poll(() =>
+        canvas.evaluate((el: HTMLCanvasElement) => el.getContext("2d")?.getImageData(90, 80, 1, 1).data[3]),
+      )
+      .toBe(255);
+  await ready();
+  expect(
+    await page
+      .locator(".viewport")
+      .evaluate((el) => el.clientWidth === el.scrollWidth && el.clientHeight === el.scrollHeight),
+  ).toBeTruthy();
+  const desks = await page
+    .locator(".nametag")
+    .evaluateAll((items) => items.map((n) => n.getBoundingClientRect().top));
+  expect(desks.length).toBeGreaterThanOrEqual(4);
+  expect(Math.max(...desks) - Math.min(...desks)).toBeGreaterThan(70);
+  await view.screenshot({ path: test.info().outputPath("loft-mobile.png"), animations: "disabled" });
+  await button("Pet the office cat").click();
+  await expect(page.getByRole("img", { name: "Happy cat" })).toBeVisible();
+  await button("Open team at meeting table").click();
+  await expect(page.getByRole("dialog")).toContainText("Team activity");
+  await page.locator(".desk-list button").first().click();
+  await expect(page.getByRole("dialog")).toContainText("Customize worker");
+  await button("Close").click();
+  await button("Classic").click();
+  await expect(canvas).toHaveAttribute("width", "640");
+  await page.reload();
+  await expect(button("Classic")).toHaveAttribute("aria-pressed", "true");
+  await button("Loft").click();
+  await expect(canvas).toHaveAttribute("width", "480");
+  await ready();
+  await page.setViewportSize({ width: 1440, height: 1080 });
+  const floorRed = () =>
+    canvas.evaluate((el: HTMLCanvasElement) => el.getContext("2d")!.getImageData(240, 164, 1, 1).data[0]);
+  const daylight = await floorRed();
+  await button("Switch to night").click();
+  await expect(button("Switch to day")).toBeVisible();
+  await expect.poll(floorRed).not.toBe(daylight);
+  await expect(page.getByRole("img", { name: "Happy cat" })).toHaveCount(0);
+  await view.screenshot({ path: test.info().outputPath("loft-night.png"), animations: "disabled" });
+});
+
+test("the meeting table opens the selected waiting approval without applying either", async ({
+  page,
+  request,
+}) => {
+  const runs: Run[] = [];
+  try {
+    for (const title of ["Loft review", "Other review"]) {
+      const response = await request.post("/api/runs", {
+        data: {
+          projectId: defaultProject,
+          title,
+          steps: [{ runner: "Nova", kind: "overview", review: true }],
+        },
+      });
+      expect(response.status()).toBe(201);
+      runs.push(await response.json());
+    }
+    await office(page);
+    await expect(page.locator(".meeting")).toContainText("2");
+    await page.locator(".meeting").click();
+    const list = page.locator(".desk-list button");
+    await expect(list.filter({ hasText: "Approval · Other review" })).toBeVisible();
+    await list.filter({ hasText: "Approval · Loft review" }).click();
+    await expect(page.getByRole("button", { name: "Approve step" })).toBeVisible();
+    await expect(page.getByRole("dialog")).toContainText("Loft review");
+    await page.getByRole("button", { name: "Reject", exact: true }).click();
+    await expect(page.getByRole("dialog")).toContainText("Cancelled");
+    await expect(page.locator(".meeting")).toContainText("1");
+  } finally {
+    for (const run of runs)
+      await request.post("/api/runs/" + run.id + "/interventions", { data: { action: "cancel", step: 1 } });
+  }
+});
+
 test("customize a worker and persist its appearance, role and available model", async ({ page, request }) => {
   const { name, capabilities, ...original }: Worker & WorkerInput = await (
     await request.get("/api/workers/Nova")
