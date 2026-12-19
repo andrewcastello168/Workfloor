@@ -1,0 +1,174 @@
+import test, { type TestContext } from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import {
+  claim,
+  connect,
+  enqueue,
+  finish,
+  snapshot,
+  createRun,
+  intervene,
+  details,
+  usage,
+  archiveProject,
+  WorkflowConflict,
+} from "@workfloor/database";
+import { defaultProject, runInput } from "@workfloor/shared";
+
+async function database(t: TestContext) {
+  const admin = connect();
+  const schema = "test_" + randomUUID().replaceAll("-", "");
+  await admin.schema.createSchema(schema);
+  const db = connect(undefined, [schema]);
+  t.after(async () => {
+    await db.destroy();
+    await admin.raw("DROP SCHEMA ?? CASCADE", [schema]);
+    await admin.destroy();
+  });
+  return db;
+}
+const completed = { status: "completed" as const, output: "verified" };
+
+test("migrate existing tasks and roll back without losing them", async (t) => {
+  const db = await database(t);
+  await db.migrate.up();
+  const [legacy] = await db("tasks")
+    .insert({ title: "Old task", kind: "git", runner: "Nova", output: "preserved", status: "completed" })
+    .returning("*");
+  await db.migrate.latest();
+  assert.equal((await details(db, legacy.id)).steps[0].output, "preserved");
+  await db.migrate.down();
+  assert.equal((await db("tasks").first()).output, "preserved");
+});
+
+test("competing owners, lease recovery and stale results", async (t) => {
+  const db = await database(t);
+  await db.migrate.latest();
+  const job = await enqueue(db, { kind: "types", runner: "Nova" });
+  assert.equal((await snapshot(db)).queued, 1);
+  const owners = [randomUUID(), randomUUID()];
+  const results = await Promise.all(owners.map((id) => claim(db, "Nova", id)));
+  assert.equal(results.filter(Boolean).length, 1);
+  assert.equal((await snapshot(db)).active[0].id, job.id);
+  await db("runners").update({ heartbeat: new Date(0) });
+  const newOwner = randomUUID();
+  assert.equal((await claim(db, "Nova", newOwner))?.id, job.id);
+  assert.equal(await finish(db, "Nova", owners[results.findIndex(Boolean)], job.id, completed), 0);
+  assert.equal(await finish(db, "Nova", newOwner, job.id, completed), 1);
+  assert.equal((await snapshot(db)).recent[0].status, "completed");
+  assert.equal((await db("tasks").first()).output, "verified");
+  await db.migrate.rollback();
+  assert.equal(await db.schema.hasTable("tasks"), false);
+});
+
+test("binary bytes in command output cannot trap a check in the retry queue", async (t) => {
+  const db = await database(t);
+  await db.migrate.latest();
+  const owner = randomUUID();
+  const task = await enqueue(db, { kind: "tests", runner: "Nova" });
+  assert.ok(await claim(db, "Nova", owner));
+  await finish(db, "Nova", owner, task.id, { ...completed, output: "a\0b" });
+  const run = await details(db, task.runId);
+  assert.equal(run.status, "completed");
+  assert.equal(run.steps[0].output, "a\uFFFDb");
+  assert.equal(await claim(db, "Nova", owner), undefined);
+});
+
+test("ordered handoff, pause, explicit approval, snapshot settings and metered usage", async (t) => {
+  const db = await database(t);
+  await db.migrate.latest();
+  const owner = randomUUID();
+  await db("runners")
+    .where({ name: "Pixel" })
+    .update({
+      engine: "api",
+      model: "test-model",
+      capabilities: { cli: [], api: ["test-model"], roots: ["default"] },
+    });
+  const run = await createRun(
+    db,
+    runInput.parse({
+      projectId: defaultProject,
+      title: "Handoff",
+      steps: [
+        { runner: "Sage", kind: "overview" },
+        { runner: "Pixel", kind: "prompt", prompt: "Summarize", includePrevious: true },
+      ],
+    }),
+  );
+  await db("runners").where({ name: "Pixel" }).update({ model: "other" });
+  assert.equal(await claim(db, "Pixel", owner), undefined);
+  const first = await claim(db, "Sage", owner);
+  assert.ok(first);
+  await intervene(db, run.id, { action: "pause", step: 1, note: "" });
+  await finish(db, "Sage", owner, first.id, completed);
+  assert.equal((await details(db, run.id)).status, "paused");
+  await intervene(db, run.id, { action: "resume", step: 2, note: "" });
+  assert.equal((await details(db, run.id)).status, "review");
+  assert.equal(await claim(db, "Pixel", owner), undefined);
+  const approve = () => intervene(db, run.id, { action: "approve", step: 2, note: "Keep it brief" });
+  const decisions = await Promise.allSettled([approve(), approve()]);
+  assert.equal(decisions.filter((r) => r.status === "fulfilled").length, 1);
+  const next = await claim(db, "Pixel", owner);
+  assert.ok(next);
+  assert.equal(next.previous, "verified");
+  assert.equal(next.model, "test-model");
+  assert.equal(next.feedback, "Keep it brief");
+  await finish(db, "Pixel", owner, next.id, { ...completed, inputTokens: 7, outputTokens: 9 });
+  assert.equal((await details(db, run.id)).status, "completed");
+  assert.equal((await usage(db, defaultProject)).find((row) => row.runner === "Pixel").outputTokens, 9);
+});
+
+test("interrupted provider call is never automatically replayed", async (t) => {
+  const db = await database(t);
+  await db.migrate.latest();
+  await db("runners")
+    .where({ name: "Atlas" })
+    .update({ engine: "cli", model: "test", capabilities: { cli: ["test"] } });
+  const run = await createRun(
+    db,
+    runInput.parse({
+      projectId: defaultProject,
+      title: "Review",
+      steps: [{ runner: "Atlas", kind: "prompt", prompt: "Test" }],
+    }),
+  );
+  await intervene(db, run.id, { action: "approve", step: 1, note: "" });
+  assert.ok(await claim(db, "Atlas", randomUUID()));
+  await db("runners").update({ heartbeat: new Date(0) });
+  assert.equal(await claim(db, "Atlas", randomUUID()), undefined);
+  assert.equal((await details(db, run.id)).status, "failed");
+});
+
+test("cancel, reject and failure stop downstream jobs, protect archives and ignore late writes", async (t) => {
+  const db = await database(t);
+  await db.migrate.latest();
+  const [project] = await db("projects").insert({ name: "Archive test" }).returning("*");
+  const owner = randomUUID();
+  for (const action of ["reject", "cancel", "fail"] as const) {
+    const run = await createRun(
+      db,
+      runInput.parse({
+        projectId: project.id,
+        title: action,
+        steps: [
+          { runner: "Nova", kind: "git", review: action === "reject" },
+          { runner: "Pixel", kind: "tests" },
+        ],
+      }),
+    );
+    await assert.rejects(archiveProject(db, project.id, true), WorkflowConflict);
+    const first = await claim(db, "Nova", owner);
+    if (action === "fail")
+      await finish(db, "Nova", owner, first!.id, { status: "failed", output: "failure" });
+    else await intervene(db, run.id, { action, step: 1, note: "stop" });
+    if (first) assert.equal(await finish(db, "Nova", owner, first.id, completed), 0);
+    assert.equal((await details(db, run.id)).steps[1].status, "cancelled");
+  }
+  await archiveProject(db, project.id, true);
+  await assert.rejects(
+    enqueue(db, { projectId: project.id, kind: "git", runner: "Atlas" }),
+    WorkflowConflict,
+  );
+});

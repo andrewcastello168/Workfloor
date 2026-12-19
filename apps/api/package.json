@@ -1,0 +1,26 @@
+{
+  "name": "@workfloor/api",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "dev": "tsx watch src/main.ts",
+    "start": "node dist/main.js"
+  },
+  "dependencies": {
+    "@workfloor/shared": "workspace:*",
+    "@workfloor/database": "workspace:*",
+    "@nestjs/common": "^11.1.9",
+    "@nestjs/core": "^11.1.9",
+    "@nestjs/platform-express": "^11.1.9",
+    "@nestjs/platform-ws": "^11.1.9",
+    "@nestjs/websockets": "^11.1.9",
+    "rxjs": "^7.8.2",
+    "reflect-metadata": "^0.2.2",
+    "ws": "^8.18.3"
+  },
+  "devDependencies": {
+    "@types/ws": "^8.18.1"
+  }
+}

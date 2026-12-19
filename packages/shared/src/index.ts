@@ -1,0 +1,158 @@
+import { z } from "zod";
+
+export const runners = ["Nova", "Atlas", "Pixel", "Sage"] as const;
+export type Runner = (typeof runners)[number];
+export const templates = {
+  types: "Check TypeScript types",
+  tests: "Run unit tests",
+  todos: "Find TODO comments",
+  overview: "Analyze project structure",
+  dependencies: "List workspace dependencies",
+  git: "Review Git changes",
+} as const;
+export const actions = { ...templates, prompt: "AI prompt" };
+export const defaultProject = "00000000-0000-4000-8000-000000000001";
+export const engines = { local: "Local checks", cli: "Codex CLI", api: "OpenAI API" };
+export type Engine = keyof typeof engines;
+export const finished = ["completed", "cancelled", "failed"] as const;
+export const statusLabels = {
+  queued: "Queued",
+  running: "Running",
+  review: "Needs approval",
+  paused: "Paused",
+  completed: "Completed",
+  cancelled: "Cancelled",
+  failed: "Failed",
+};
+export type RunStatus = keyof typeof statusLabels;
+export type Status = Exclude<RunStatus, "review" | "paused">;
+export const isFinished = (status: RunStatus) => finished.some((s) => s === status);
+
+// PostgreSQL text columns reject U+0000.
+const text = z.string().trim().refine((value) => !value.includes("\0"));
+const title = text.min(1).max(80);
+const runner = z.enum(runners);
+const model = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/);
+export const workerInput = z
+  .strictObject({
+    displayName: text.min(1).max(18),
+    role: text.min(1).max(48),
+    avatar: z.number().int().min(0).max(4),
+    instructions: text.max(1500),
+    engine: z.enum(["local", "cli", "api"]),
+    model: model.nullable(),
+  })
+  .refine((w) => (w.engine === "local") === (w.model === null));
+export type WorkerInput = z.infer<typeof workerInput>;
+export interface Capabilities {
+  cli: string[];
+  api: string[];
+  roots: string[];
+}
+export interface Worker extends Omit<WorkerInput, "instructions"> {
+  name: Runner;
+  capabilities: Capabilities;
+}
+
+export const projectInput = z.strictObject({
+  name: text.min(1).max(42),
+  description: text.max(250).default(""),
+  workspace: z
+    .string()
+    .regex(/^[a-zA-Z0-9_-]{1,32}$/)
+    .default("default"),
+});
+export type Project = z.infer<typeof projectInput> & { id: string; archived: boolean };
+export const taskInput = z.strictObject({
+  kind: z.enum(Object.keys(templates) as (keyof typeof templates)[]),
+  runner,
+  title: title.optional(),
+  projectId: z.uuid().optional(),
+});
+export type TaskInput = z.infer<typeof taskInput>;
+export type Kind = TaskInput["kind"];
+const stepInput = z
+  .strictObject({
+    runner,
+    kind: z.enum(Object.keys(actions) as (keyof typeof actions)[]),
+    review: z.boolean().default(false),
+    prompt: text.max(6000).default(""),
+    includePrevious: z.boolean().default(false),
+  })
+  .refine((s) => (s.kind === "prompt" ? s.prompt.length > 0 : !s.prompt && !s.includePrevious));
+export const runInput = z
+  .strictObject({ projectId: z.uuid(), title, steps: z.array(stepInput).min(1).max(8) })
+  .refine((r) => !r.steps[0]?.includePrevious);
+export type RunInput = z.infer<typeof runInput>;
+export type StepInput = RunInput["steps"][number];
+export const intervention = z.strictObject({
+  action: z.enum(["approve", "reject", "pause", "resume", "cancel"]),
+  step: z.number().int().min(1).max(8),
+  note: text.max(1000).default(""),
+});
+export type Intervention = z.infer<typeof intervention>;
+
+export interface Task {
+  id: string;
+  runId: string;
+  step: number;
+  kind: keyof typeof actions;
+  title: string;
+  runner: Runner;
+  status: Status;
+  createdAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+  engine: Engine;
+  model: string | null;
+  review: boolean;
+  approvedAt: string | null;
+  inputTokens: number | null;
+  outputTokens: number | null;
+}
+export interface TaskDetail extends Task {
+  output: string;
+  prompt: string;
+  instructions: string;
+  includePrevious: boolean;
+  feedback: string;
+}
+export interface Run {
+  id: string;
+  projectId: string;
+  title: string;
+  status: RunStatus;
+  step: number;
+  total: number;
+  pauseRequested: boolean;
+  createdAt: string;
+  updatedAt: string;
+  workspace: string;
+  runner: Runner;
+  kind: Task["kind"];
+}
+export interface RunDetail extends Run {
+  steps: TaskDetail[];
+  events: { action: string; note: string; step: number; createdAt: string }[];
+}
+export interface Usage {
+  runner: Runner;
+  engine: Engine;
+  model: string | null;
+  attempts: number;
+  completed: number;
+  failed: number;
+  milliseconds: number;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  metered: number;
+}
+export interface Floor {
+  online: Runner[];
+  active: Task[];
+  recent: Task[];
+  queued: number;
+  workers: Worker[];
+  projects: Project[];
+  runs: Run[];
+}
