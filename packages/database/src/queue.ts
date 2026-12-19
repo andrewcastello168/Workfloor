@@ -12,6 +12,7 @@ export interface Result {
   output: string;
   inputTokens?: number;
   outputTokens?: number;
+  checkpoint?: TaskDetail["checkpoint"];
 }
 
 // Always lock a workstation before a run, then its tasks. Interventions only lock

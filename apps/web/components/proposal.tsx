@@ -64,6 +64,7 @@ export function PlanCard({
             </strong>{" "}
             · {s.worker}
             {s.prompt && <p>{s.prompt}</p>}
+            {!!s.files?.length && <p>Share file contents and commit isolated edits · {s.files.join(", ")}</p>}
             <small>
               {prerequisites(s, i).length ? "After " + prerequisites(s, i).join(", ") : "Ready immediately"} ·{" "}
               {permission(s.kind, plan.team.find((w) => w.displayName === s.worker)!.engine)}
