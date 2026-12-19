@@ -1,6 +1,7 @@
 import type { Knex } from "knex";
 import { type Planner, type Turn, type Message } from "@workfloor/shared";
 import { WorkflowConflict } from "./workflows";
+import { readTarget } from "./revisions";
 import { expired } from "./queue";
 export async function availablePlanner(db: Knex) {
   const row = await db("runners")
@@ -28,8 +29,9 @@ export function sendMessage(db: Knex, projectId: string, body: Message) {
     const last = await tx("turns").where({ projectId }).orderBy("id", "desc").first();
     if ((last?.id ?? 0) !== body.after || ["queued", "planning"].includes(last?.status))
       throw new WorkflowConflict("Conversation changed. Check the latest response.");
+    const snapshot = body.targetId ? await readTarget(tx, project, body.targetId) : null;
     const [turn] = await tx("turns")
-      .insert({ projectId, message: body.message, ...target })
+      .insert({ projectId, target: snapshot, message: body.message, ...target })
       .returning("*");
     return turn as Turn;
   });
@@ -58,7 +60,7 @@ export async function nextMessage(db: Knex, planner: Planner) {
       .where({ projectId: project.id, status: "answered" })
       .where("id", "<", turn.id)
       .orderBy("id", "desc")
-      .select("message", "reply", "proposal", "decision")
+      .select("message", "reply", "proposal", "revision", "decision")
       .limit(8);
     const team = await tx("runners")
       .whereIn("name", project.team)
@@ -67,6 +69,7 @@ export async function nextMessage(db: Knex, planner: Planner) {
       turn,
       workspace: project.workspace,
       context: {
+        target: turn.target,
         project: project.name,
         description: project.description,
         team,

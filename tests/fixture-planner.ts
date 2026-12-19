@@ -3,8 +3,28 @@
 import { readFileSync } from "node:fs";
 const request = JSON.parse(readFileSync(0, "utf8").trim().split("\n").at(-1)!);
 const refine = request.message === "Use Git instead";
-const answer =
-  request.message === "fixture unclear"
+const answer = request.target
+  ? {
+      reply: "Transfer the check to Atlas.",
+      proposal: null,
+      revision: {
+        team: [
+          {
+            displayName: "Atlas",
+            role: "Engineer",
+            avatar: 1,
+            engine: "local",
+            model: null,
+            instructions: "",
+          },
+        ],
+        remove: [],
+        changes: [{ step: 1, task: { worker: "Atlas", kind: "git", review: true, dependsOn: [] } }],
+        impact: "Transfer queued work",
+        rework: "None",
+      },
+    }
+  : request.message === "fixture unclear"
     ? { reply: "Which sign-in method do you prefer?", proposal: null }
     : {
         reply: refine ? "Revised check" : "Start with the structure.",

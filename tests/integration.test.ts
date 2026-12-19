@@ -292,3 +292,92 @@ test("parallel branches join only after all parents finish and unrelated work su
     assert.equal(detail.completed, fail ? 1 : 3);
   }
 });
+
+test("one revision transfers queued work, preserves a checkpoint and leaves active work running", async (t) => {
+  const db = await database(t);
+  await db.migrate.latest();
+  const run = await createRun(
+    db,
+    runInput.parse({
+      projectId: defaultProject,
+      title: "Transfer",
+      steps: [
+        { runner: "Nova", kind: "git" },
+        { runner: "Atlas", kind: "overview" },
+        { runner: "Pixel", kind: "todos" },
+      ],
+    }),
+  );
+  const owner = randomUUID();
+  const first = await claim(db, "Nova", owner);
+  await finish(db, "Nova", owner, first!.id, {
+    ...completed,
+    inputTokens: 4,
+    outputTokens: 3,
+    checkpoint: { folder: "example", base: "base", commit: "result" },
+  });
+  const active = await claim(db, "Atlas", owner);
+  const planner = { engine: "cli" as const, model: "test" };
+  await db("runners").where({ name: "Sage" }).update({ heartbeat: db.fn.now(), capabilities: { planner } });
+  const rev = {
+    team: [{ displayName: "Sage", avatar: 2, role: "Lead", engine: "local", model: null, instructions: "" }],
+    remove: ["Pixel"],
+    changes: [
+      { step: 3, task: { worker: "Sage", kind: "git", dependsOn: [2] } },
+      { step: 4, task: { worker: "Sage", kind: "overview", dependsOn: [3] } },
+    ],
+    impact: "Transfer",
+    rework: "None",
+  };
+  const turn = await sendMessage(db, defaultProject, {
+    ...planner,
+    targetId: run.id,
+    message: "Move it",
+    after: 0,
+  });
+  const approve = () => decide(db, defaultProject, { id: turn.id, decision: "approve" });
+  await db("turns")
+    .where({ id: turn.id })
+    .update({ status: "answered", revision: { ...rev, changes: [] } });
+  await assert.rejects(approve(), WorkflowConflict);
+  await db("turns").where({ id: turn.id }).update({ revision: rev });
+  await approve();
+  const data = await details(db, run.id);
+  assert.equal(data.steps[0].checkpoint.commit, "result");
+  assert.equal(data.steps[0].inputTokens, 4);
+  assert.equal(data.completed, 1);
+  assert.equal(data.total, 4);
+  assert.equal(data.version, 2);
+  assert.equal(data.steps[1].status, "running");
+  assert.equal(data.steps[2].runner, "Sage");
+  assert.equal(await finish(db, "Atlas", owner, active!.id, completed), 1);
+  assert.equal((await claim(db, "Sage", owner))?.step, 3);
+  assert.equal((await db("revisions")).length, 1);
+  await assert.rejects(approve(), WorkflowConflict);
+});
+
+test("an approval cannot replace a step that started while the proposal was open", async (t) => {
+  const db = await database(t);
+  await db.migrate.latest();
+  const run = await createRun(
+    db,
+    runInput.parse({ projectId: defaultProject, title: "Race", steps: [{ runner: "Nova", kind: "git" }] }),
+  );
+  const planner = { engine: "cli" as const, model: "test" };
+  await db("runners").update({ heartbeat: db.fn.now(), capabilities: { planner } });
+  const turn = await sendMessage(db, defaultProject, {
+    ...planner,
+    targetId: run.id,
+    message: "Cancel task",
+    after: 0,
+  });
+  await db("turns").update({
+    status: "answered",
+    revision: { team: [], remove: [], changes: [{ step: 1, task: null }], impact: "Cancel", rework: "None" },
+  });
+  await claim(db, "Nova", randomUUID());
+  await assert.rejects(decide(db, defaultProject, { id: turn.id, decision: "approve" }), WorkflowConflict);
+  await decide(db, defaultProject, { id: turn.id, decision: "dismiss" });
+  assert.equal((await details(db, run.id)).status, "running");
+  assert.equal((await db("revisions")).length, 0);
+});

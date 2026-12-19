@@ -165,7 +165,12 @@ export default function Home() {
           </button>
         )}
         {office && project && (
-          <Chat key={project.id} project={project} show={(id) => setPanel({ type: "run", id })} />
+          <Chat
+            key={project.id}
+            runs={scoped.runs}
+            project={project}
+            show={(id) => setPanel({ type: "run", id })}
+          />
         )}
         {office && <Office floor={scoped} select={select} animate={animate} />}
         {project ? (

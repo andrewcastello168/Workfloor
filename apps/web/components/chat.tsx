@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowUp, Sparkles } from "lucide-react";
-import { engines, type Conversation, type Project } from "@workfloor/shared";
+import { isFinished, type Run, engines, type Conversation, type Project } from "@workfloor/shared";
 import { useQuery, useAction } from "@/lib/query";
 import { api } from "@/lib/live";
 import { PlanCard } from "./proposal";
 import { Button } from "./ui/button";
 
-export function Chat({ project, show }: { project: Project; show: (id: string) => void }) {
+export function Chat({ project, runs, show }: { project: Project; runs: Run[]; show: (id: string) => void }) {
+  const active = runs.filter((r) => !isFinished(r.status));
+  const [targetId, target] = useState("");
+  const stale = !!targetId && !active.some((r) => r.id === targetId);
   const path = "projects/" + project.id + "/chat";
   const [version, refresh] = useState(0);
   const { data, error } = useQuery<Conversation>(path, version);
@@ -59,14 +62,32 @@ export function Chat({ project, show }: { project: Project; show: (id: string) =
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            if (!message.trim() || waiting) return;
+            if (stale || !message.trim() || waiting) return;
             void action.submit(async () => {
-              await api(path, { ...planner, message, after: last?.id ?? 0 });
+              await api(path, { ...planner, targetId: targetId || undefined, message, after: last?.id ?? 0 });
               setMessage("");
               refresh((v) => v + 1);
             });
           }}
         >
+          {(active.length > 0 || stale) && (
+            <label className="block mt-2 max-w-sm">
+              Conversation scope
+              <select value={targetId} onChange={(e) => target(e.target.value)}>
+                <option value="">New plan</option>
+                {stale && (
+                  <option disabled value={targetId}>
+                    Run ended · choose another scope
+                  </option>
+                )}
+                {active.map((run) => (
+                  <option key={run.id} value={run.id}>
+                    Revise · {run.title} · v{run.version}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <div className="write">
             <textarea
               aria-label="Message planner"
@@ -85,7 +106,7 @@ export function Chat({ project, show }: { project: Project; show: (id: string) =
             />
             <Button
               aria-label="Send message"
-              disabled={!message.trim() || !!waiting || action.busy}
+              disabled={stale || !message.trim() || !!waiting || action.busy}
               size="icon"
             >
               <ArrowUp />
@@ -93,6 +114,7 @@ export function Chat({ project, show }: { project: Project; show: (id: string) =
           </div>
           <small>
             Sending shares recent chat and team details with the provider.{" "}
+            {targetId && "Includes this run’s task prompts, file names and state. "}{" "}
             {planner.engine === "cli" && "Codex may read workspace files. "}Charges may apply.
           </small>
         </form>

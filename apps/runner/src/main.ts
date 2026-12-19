@@ -65,7 +65,8 @@ async function discover() {
   while (!stopping) {
     try {
       const projects: { team: string[] }[] = await db("projects").where({ archived: false }).select("team");
-      assigned = new Set(projects.flatMap((p) => p.team));
+      const draining: string[] = await db("tasks").where({ status: "running" }).pluck("runner");
+      assigned = new Set([...draining, ...projects.flatMap((p) => p.team)]);
       for (const id of assigned)
         if (!desks.has(id)) {
           desks.set(

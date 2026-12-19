@@ -140,7 +140,8 @@ export type RunInput = z.infer<typeof runInput>;
 export type StepInput = RunInput["steps"][number];
 export const intervention = z.strictObject({
   action: z.enum(["approve", "reject", "pause", "resume", "cancel"]),
-  step: z.number().int().min(1).max(8),
+  step: z.number().int().min(1).max(32),
+  version: z.number().int().positive().optional(),
   note: text.max(1000).default(""),
 });
 export type Intervention = z.infer<typeof intervention>;
@@ -164,6 +165,7 @@ export interface Task {
   outputTokens: number | null;
 }
 export interface TaskDetail extends Task {
+  retired: boolean;
   files: string[];
   checkpoint: { base: string; commit: string; folder: string } | null;
   dependsOn: number[];
@@ -174,6 +176,7 @@ export interface TaskDetail extends Task {
   feedback: string;
 }
 export interface Run {
+  version: number;
   id: string;
   projectId: string;
   title: string;
@@ -215,6 +218,7 @@ export interface Floor {
 }
 
 export const messageInput = z.strictObject({
+  targetId: z.uuid().optional(),
   message: text.min(1).max(6000),
   after: z.number().int().nonnegative(),
   engine: z.enum(["cli", "api"]),
@@ -222,7 +226,30 @@ export const messageInput = z.strictObject({
 });
 export type Message = z.infer<typeof messageInput>;
 export type Planner = Pick<Message, "engine" | "model">;
+export interface RevisionTarget {
+  id: string;
+  version: number;
+  title: string;
+  tasks: Pick<
+    TaskDetail,
+    | "step"
+    | "runner"
+    | "kind"
+    | "status"
+    | "dependsOn"
+    | "prompt"
+    | "engine"
+    | "model"
+    | "files"
+    | "retired"
+    | "review"
+    | "includePrevious"
+  >[];
+  team: Pick<Worker, "name" | "displayName" | "role" | "engine" | "model">[];
+}
 export type Turn = Planner & {
+  target: RevisionTarget | null;
+  revision: Revision | null;
   proposal: Proposal | null;
   decision: Decision["decision"] | null;
   runId: string | null;
@@ -272,9 +299,50 @@ export const proposalSchema = z
     );
   });
 export type Proposal = z.infer<typeof proposalSchema>;
+export const revisionSchema = z
+  .strictObject({
+    team: z.array(workerInput).max(8),
+    remove: z.array(text.min(1).max(18)).max(8),
+    changes: z
+      .array(
+        z.strictObject({
+          step: z.number().int().min(1).max(32),
+          task: plannedStep.extend({ dependsOn: z.array(z.number().int().positive()).max(32) }).nullable(),
+        }),
+      )
+      .max(16),
+    impact: text.min(1).max(1500),
+    rework: text.min(1).max(1200),
+  })
+  .refine((r) => {
+    if (!r.changes.length && !r.remove.length && !r.team.length) return false;
+    const names = r.team.map((w) => w.displayName.toLowerCase());
+    if (
+      new Set(names).size !== names.length ||
+      new Set(r.changes.map((c) => c.step)).size !== r.changes.length ||
+      r.remove.some((n) => names.includes(n.toLowerCase()))
+    )
+      return false;
+    return r.changes.every(({ step, task }) => {
+      if (!task) return true;
+      const w = r.team.find((w) => w.displayName === task.worker);
+      return (
+        w &&
+        new Set(task.dependsOn).size === task.dependsOn.length &&
+        task.dependsOn.every((n) => n < step) &&
+        (task.kind === "prompt"
+          ? w.engine !== "local" &&
+            !!task.prompt &&
+            (!task.includePrevious || task.dependsOn.includes(step - 1))
+          : !task.prompt && !task.includePrevious && !task.files?.length)
+      );
+    });
+  });
+export type Revision = z.infer<typeof revisionSchema>;
 export const plannerResponse = z.strictObject({
   reply: text.min(1).max(4000),
   proposal: proposalSchema.nullable(),
+  revision: revisionSchema.nullish(),
 });
 export const decisionInput = z.strictObject({
   id: z.number().int().positive(),

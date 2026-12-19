@@ -4,7 +4,7 @@ import type { TaskDetail, Run } from "@workfloor/shared";
 // Call with the run locked. Edges point only to earlier steps, so one pass
 // propagates failures through descendants without touching independent work.
 export async function reconcile(tx: Knex, run: Run, pause = run.pauseRequested) {
-  const steps: TaskDetail[] = await tx("tasks").where({ runId: run.id }).orderBy("step");
+  const steps: TaskDetail[] = await tx("tasks").where({ runId: run.id, retired: false }).orderBy("step");
   const done = new Set<number>(),
     blocked = new Set<number>();
   const ready: TaskDetail[] = [],
