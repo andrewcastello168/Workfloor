@@ -1,0 +1,203 @@
+import {
+  BadRequestException,
+  Body,
+  Catch,
+  ConflictException,
+  Controller,
+  Get,
+  Inject,
+  Injectable,
+  NotFoundException,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  Query,
+  type ArgumentsHost,
+  type ExceptionFilter,
+  type OnModuleDestroy,
+} from "@nestjs/common";
+import {
+  connect,
+  archiveProject,
+  createRun,
+  details,
+  enqueue,
+  intervene,
+  listRuns,
+  snapshot,
+  usage,
+  WorkflowConflict,
+} from "@workfloor/database";
+import {
+  intervention,
+  projectInput,
+  runInput,
+  taskInput,
+  workerInput,
+  type Runner,
+  runners,
+} from "@workfloor/shared";
+
+@Injectable()
+export class Store implements OnModuleDestroy {
+  readonly db: ReturnType<typeof connect> = connect();
+  async onModuleDestroy() {
+    await this.db.destroy();
+  }
+}
+
+@Catch(WorkflowConflict)
+export class Conflicts implements ExceptionFilter {
+  catch(error: WorkflowConflict, host: ArgumentsHost) {
+    host.switchToHttp().getResponse().status(409).json({ message: error.message });
+  }
+}
+
+function parse<T>(
+  schema: { safeParse: (value: unknown) => { success: true; data: T } | { success: false } },
+  value: unknown,
+): T {
+  const result = schema.safeParse(value);
+  if (!result.success) throw new BadRequestException("Check the required fields and allowed values.");
+  return result.data;
+}
+
+async function unique<T>(write: PromiseLike<T>) {
+  try {
+    return await write;
+  } catch (error) {
+    if ((error as { code?: string }).code === "23505")
+      throw new ConflictException("That name is already in use.");
+    throw error;
+  }
+}
+
+@Controller()
+export class Workflows {
+  constructor(@Inject(Store) private readonly store: Store) {}
+  private get db() {
+    return this.store.db;
+  }
+
+  @Get("health")
+  async health() {
+    await this.db("runs").first("id");
+    return { ok: true };
+  }
+
+  @Get("floor")
+  floor() {
+    return snapshot(this.db);
+  }
+
+  @Post("tasks")
+  create(@Body() value: unknown) {
+    return enqueue(this.db, parse(taskInput, value));
+  }
+
+  @Get("tasks/:id")
+  async task(@Param("id", ParseUUIDPipe) id: string) {
+    const task = await this.db("tasks").where({ id }).first();
+    if (!task) throw new NotFoundException("Task not found");
+    return task;
+  }
+
+  @Post("tasks/:id/cancel")
+  async cancel(@Param("id", ParseUUIDPipe) id: string) {
+    return this.db.transaction(async (tx) => {
+      const run = await tx("runs")
+        .join("tasks", "tasks.runId", "runs.id")
+        .where({ "tasks.id": id })
+        .select("runs.*")
+        .forUpdate("runs")
+        .first();
+      if (!run || run.status !== "queued" || run.total !== 1)
+        throw new ConflictException("Only queued standalone tasks can be cancelled here.");
+      await intervene(tx, run.id, { action: "cancel", step: 1, note: "" });
+      return tx("tasks").where({ id }).first();
+    });
+  }
+
+  @Get("workers/:name")
+  async worker(@Param("name") name: Runner) {
+    if (!runners.includes(name)) throw new NotFoundException();
+    return this.db("runners")
+      .where({ name })
+      .first("name", "role", "displayName", "avatar", "engine", "model", "instructions", "capabilities");
+  }
+
+  @Patch("workers/:name")
+  async configure(@Param("name") name: Runner, @Body() body: unknown) {
+    const config = parse(workerInput, body);
+    const worker = await this.worker(name);
+    if (config.engine !== "local" && !worker.capabilities[config.engine].includes(config.model)) {
+      throw new ConflictException("This model is unavailable. Check the local runner configuration.");
+    }
+    await unique(this.db("runners").where({ name }).update(config));
+    return this.worker(name);
+  }
+
+  @Post("projects")
+  async project(@Body() body: unknown) {
+    const data = parse(projectInput, body);
+    if (
+      data.workspace !== "default" &&
+      !(await this.db("runners")
+        .whereRaw("capabilities -> 'roots' @> ?::jsonb", [JSON.stringify([data.workspace])])
+        .first())
+    )
+      throw new BadRequestException("Select a configured workspace.");
+    const [project] = await unique(this.db("projects").insert(data).returning("*"));
+    return project;
+  }
+
+  @Patch("projects/:id")
+  async edit(@Param("id", ParseUUIDPipe) id: string, @Body() body: unknown) {
+    if (
+      body &&
+      typeof body === "object" &&
+      "archived" in body &&
+      Object.keys(body).length === 1 &&
+      typeof body.archived === "boolean"
+    ) {
+      return archiveProject(this.db, id, body.archived);
+    }
+    const data = parse(projectInput.omit({ workspace: true }), body);
+    const [project] = await unique(this.db("projects").where({ id }).update(data).returning("*"));
+    if (!project) throw new NotFoundException();
+    return project;
+  }
+
+  @Get("projects/:id/usage")
+  async stats(@Param("id", ParseUUIDPipe) id: string) {
+    return usage(this.db, id);
+  }
+
+  @Get("projects/:id/runs")
+  async history(@Param("id", ParseUUIDPipe) id: string, @Query("page") page = "0") {
+    if (!/^\d{1,6}$/.test(page)) throw new BadRequestException();
+    return listRuns(this.db)
+      .where("runs.projectId", id)
+      .offset(Number(page) * 50)
+      .limit(51);
+  }
+
+  @Post("runs")
+  run(@Body() body: unknown) {
+    return createRun(this.db, parse(runInput, body));
+  }
+
+  @Get("runs/:id")
+  async detail(@Param("id", ParseUUIDPipe) id: string) {
+    const run = await details(this.db, id);
+    if (!run) throw new NotFoundException("Run not found");
+    return run;
+  }
+
+  @Post("runs/:id/interventions")
+  async action(@Param("id", ParseUUIDPipe) id: string, @Body() body: unknown) {
+    await intervene(this.db, id, parse(intervention, body));
+    return this.detail(id);
+  }
+}
