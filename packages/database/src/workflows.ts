@@ -1,6 +1,8 @@
+import { reconcile } from "./graph";
 import type { Knex } from "knex";
 import {
   actions,
+  prerequisites,
   defaultProject,
   finished,
   isFinished,
@@ -64,6 +66,7 @@ export async function createRun(db: Knex, input: RunInput, profiles = new Map<st
         throw new WorkflowConflict("Configure this worker with a supported CLI or API model first.");
       return {
         ...s,
+        dependsOn: prerequisites(s, index),
         step: index + 1,
         title: input.steps.length === 1 ? input.title : actions[s.kind],
         review: ai || s.review,
@@ -84,10 +87,9 @@ export async function createRun(db: Knex, input: RunInput, profiles = new Map<st
     const tasks = await tx("tasks")
       .insert(steps.map((step) => ({ ...step, runId: run.id })))
       .returning("*");
+    await reconcile(tx, run);
     return {
-      ...run,
-      runner: steps[0].runner,
-      kind: steps[0].kind,
+      ...(await listRuns(tx).where("runs.id", run.id).first()),
       steps: tasks.sort((a, b) => a.step - b.step),
       events: [],
     };
@@ -132,7 +134,7 @@ export async function intervene(db: Knex, id: string, decision: Intervention) {
       case "approve":
         if (run.status !== "review") throw conflict;
         await tx("tasks").where({ id: task.id }).update({ approvedAt: tx.fn.now(), feedback: note });
-        await updateRun(tx, id, "queued", step);
+        await reconcile(tx, run);
         break;
       case "reject":
       case "cancel":
@@ -145,14 +147,13 @@ export async function intervene(db: Knex, id: string, decision: Intervention) {
         break;
       case "pause":
         if (run.status === "queued") await updateRun(tx, id, "paused", step);
-        else if (run.status === "running" && !run.pauseRequested && step < run.total)
+        else if (run.status === "running" && !run.pauseRequested && run.completed + 1 < run.total)
           await updateRun(tx, id, "running", step, true);
         else throw conflict;
         break;
       case "resume":
-        if (run.status === "running" && run.pauseRequested) await updateRun(tx, id, "running", step);
-        else if (run.status === "paused")
-          await updateRun(tx, id, task.review && !task.approvedAt ? "review" : "queued", step);
+        if ((run.status === "running" && run.pauseRequested) || run.status === "paused")
+          await reconcile(tx, run, false);
         else throw conflict;
     }
     await tx("interventions").insert({ runId: id, step, action, note });

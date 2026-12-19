@@ -98,7 +98,7 @@ export function RunRows({
           {run.title}
           {run.total > 1 && (
             <small>
-              Step {run.step} of {run.total}
+              {run.completed}/{run.total} complete
             </small>
           )}
         </span>

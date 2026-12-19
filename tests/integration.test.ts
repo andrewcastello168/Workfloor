@@ -257,3 +257,38 @@ test("superseded and duplicate proposal approvals cannot enqueue work", async (t
   assert.equal((await db("runs")).length, 1);
   assert.ok(await db("runners").where({ displayName: "Emma" }).first());
 });
+
+test("parallel branches join only after all parents finish and unrelated work survives failure", async (t) => {
+  const db = await database(t);
+  await db.migrate.latest();
+  const owner = randomUUID();
+  for (const fail of [false, true]) {
+    const run = await createRun(
+      db,
+      runInput.parse({
+        projectId: defaultProject,
+        title: "Branches",
+        steps: [
+          { runner: "Nova", kind: "overview" },
+          { runner: "Atlas", kind: "git", dependsOn: [] },
+          { runner: "Sage", kind: "tests", dependsOn: [1, 2] },
+        ],
+      }),
+    );
+    const a = await claim(db, "Nova", owner);
+    const b = await claim(db, "Atlas", owner);
+    assert.ok(a && b);
+    assert.equal((await snapshot(db)).active.length, 2);
+    await finish(db, "Nova", owner, a.id, fail ? { status: "failed", output: "failure" } : completed);
+    assert.equal(await claim(db, "Sage", owner), undefined);
+    assert.equal(await finish(db, "Atlas", owner, b.id, completed), 1);
+    const c = await claim(db, "Sage", owner);
+    if (!fail) {
+      assert.ok(c);
+      await finish(db, "Sage", owner, c.id, completed);
+    } else assert.equal(c, undefined);
+    const detail = await details(db, run.id);
+    assert.equal(detail.status, fail ? "failed" : "completed");
+    assert.equal(detail.completed, fail ? 1 : 3);
+  }
+});

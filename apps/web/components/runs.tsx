@@ -269,7 +269,7 @@ export function Inspector({
           <div className="flex items-center justify-between">
             <Badge status={run.status} />
             <span className="text-sm text-muted-foreground">
-              Step {run.step} of {run.total}
+              {run.completed} of {run.total} completed
             </span>
           </div>
           <div className="divide-y rounded-xl border">
@@ -289,6 +289,7 @@ export function Inspector({
                     {!current && step.status !== "queued" && <Badge status={step.status} />}
                     <ChevronDown size={16} />
                   </summary>
+                  {step.dependsOn.length > 0 && <small>Depends on {step.dependsOn.join(", ")}</small>}
                   {step.prompt && (
                     <>
                       <p>Instructions and prompt</p>
@@ -310,7 +311,9 @@ export function Inspector({
                   {!step.output && step.status === "queued" && (
                     <p>
                       {!current
-                        ? "Waiting for previous steps"
+                        ? step.dependsOn.some((n) => run.steps[n - 1]?.status !== "completed")
+                          ? "Waiting for dependencies"
+                          : "Queued"
                         : run.status === "review"
                           ? "Review this step before execution."
                           : run.status === "paused"
@@ -369,9 +372,9 @@ export function Inspector({
                     {run.pauseRequested ? "Undo pause" : "Resume"}
                   </Button>
                 ) : (
-                  (run.status === "queued" || run.step < run.total) && (
+                  (run.status === "queued" || run.completed + 1 < run.total) && (
                     <Button disabled={busy} onClick={() => act("pause")}>
-                      {run.status === "running" ? "Pause after step" : "Pause"}
+                      {run.status === "running" ? "Pause after active work" : "Pause"}
                     </Button>
                   )
                 )}

@@ -81,6 +81,19 @@ export const taskInput = z.strictObject({
 });
 export type TaskInput = z.infer<typeof taskInput>;
 export type Kind = TaskInput["kind"];
+const dependencies = z.array(z.number().int().positive()).max(8).optional();
+function validGraph(steps: { dependsOn?: number[]; includePrevious: boolean }[]) {
+  return steps.every(
+    (s, i) =>
+      !s.dependsOn ||
+      (new Set(s.dependsOn).size === s.dependsOn.length &&
+        s.dependsOn.every((n) => n <= i) &&
+        (!s.includePrevious || s.dependsOn.includes(i))),
+  );
+}
+export function prerequisites(s: { dependsOn?: number[] }, i: number) {
+  return s.dependsOn ?? (i ? [i] : []);
+}
 const stepInput = z
   .strictObject({
     runner,
@@ -88,11 +101,12 @@ const stepInput = z
     review: z.boolean().default(false),
     prompt: text.max(6000).default(""),
     includePrevious: z.boolean().default(false),
+    dependsOn: dependencies,
   })
   .refine((s) => (s.kind === "prompt" ? s.prompt.length > 0 : !s.prompt && !s.includePrevious));
 export const runInput = z
   .strictObject({ projectId: z.uuid(), title, steps: z.array(stepInput).min(1).max(8) })
-  .refine((r) => !r.steps[0]?.includePrevious);
+  .refine((r) => !r.steps[0]?.includePrevious && validGraph(r.steps));
 export type RunInput = z.infer<typeof runInput>;
 export type StepInput = RunInput["steps"][number];
 export const intervention = z.strictObject({
@@ -121,6 +135,7 @@ export interface Task {
   outputTokens: number | null;
 }
 export interface TaskDetail extends Task {
+  dependsOn: number[];
   output: string;
   prompt: string;
   instructions: string;
@@ -134,6 +149,7 @@ export interface Run {
   status: RunStatus;
   step: number;
   total: number;
+  completed: number;
   pauseRequested: boolean;
   createdAt: string;
   updatedAt: string;
@@ -198,6 +214,7 @@ const plannedStep = z.strictObject({
   kind: z.enum(Object.keys(actions) as (keyof typeof actions)[]),
   prompt: text.max(6000).default(""),
   includePrevious: z.boolean().default(false),
+  dependsOn: dependencies,
   review: z.boolean().default(false),
 });
 export const proposalSchema = z
@@ -209,6 +226,7 @@ export const proposalSchema = z
   .refine((p) => {
     const names = p.team.map((w) => w.displayName.toLowerCase());
     return (
+      validGraph(p.steps) &&
       new Set(names).size === names.length &&
       p.steps.every((s, i) => {
         const w = p.team.find((w) => w.displayName === s.worker);
