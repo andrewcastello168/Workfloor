@@ -65,6 +65,8 @@ test("reject unsafe arguments, model overrides and foreign origins", async ({ re
       })
     ).status(),
   ).toBe(400);
+  expect((await request.get("/")).headers()["content-security-policy"]).toContain("frame-ancestors 'none'");
+  expect((await request.get("/api/floor")).headers()["cache-control"]).toContain("no-store");
   for (const origin of ["https://example.org", "http://127.0.0.1:65534"]) {
     expect((await request.get("/api/floor", { headers: { Origin: origin } })).status()).toBe(403);
   }
@@ -265,4 +267,20 @@ test("approve a chat revision for a waiting run without starting over", async ({
         data: { action: "reject", step: 1, version: current.version },
       });
   }
+});
+
+test("an approved file scope creates an isolated checkpoint with a reviewable diff", async ({ page }) => {
+  test.skip(!process.env.WF_TEST_CHECKPOINTS, "Only in the disposable system workspace");
+  await office(page);
+  const prompt = page.getByRole("textbox", { name: "Message planner" });
+  await prompt.fill("fixture coding");
+  await prompt.press("Enter");
+  await expect(page.locator(".plan")).toContainText("example.ts");
+  await page.getByRole("button", { name: "Approve & start" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("example.ts");
+  await expect(dialog).not.toContainText("Checkpoint ");
+  await page.getByRole("button", { name: "Approve step" }).click();
+  await expect(dialog).toContainText("Checkpoint ");
+  await expect(dialog).toContainText("+export const count = 2;");
 });

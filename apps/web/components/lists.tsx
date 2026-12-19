@@ -30,6 +30,7 @@ import {
   type Floor,
   type Worker,
   type Usage,
+  type Conversation,
 } from "@workfloor/shared";
 import { useQuery } from "@/lib/query";
 import { Avatar } from "./office";
@@ -279,15 +280,31 @@ export function WorkerList({
 }
 
 export function UsageView({ floor, projectId }: { floor: Floor; projectId: string }) {
+  const planner = useQuery<Conversation>("projects/" + projectId + "/chat", floor).data?.usage;
+  const report =
+    planner && Number(planner.reported) > 0 ? (
+      <p className="card mb-4 p-4">
+        Planner usage · {Number(planner.input).toLocaleString()} input and{" "}
+        {Number(planner.output).toLocaleString()} output tokens reported across {planner.reported} responses.
+        Tracked separately from worker steps.
+      </p>
+    ) : null;
   const { data, error } = useQuery<Usage[]>("projects/" + projectId + "/usage", floor);
   if (!data) return <p className="empty">{error || "Loading usage…"}</p>;
-  if (!data.length) return <p className="card empty">Usage will appear after a step finishes.</p>;
+  if (!data.length)
+    return (
+      <>
+        {report}
+        <p className="card empty">Worker usage will appear after a step finishes.</p>
+      </>
+    );
   const sum = (field: "attempts" | "completed" | "failed" | "milliseconds" | "metered") =>
     data.reduce((total, row) => total + row[field], 0);
   const tokens = data.reduce((total, row) => total + (row.inputTokens ?? 0) + (row.outputTokens ?? 0), 0);
   const seconds = (ms: number) => (ms / 1000).toLocaleString(undefined, { maximumFractionDigits: 2 }) + "s";
   return (
     <>
+      {report}
       <div className="totals">
         {[
           [sum("attempts"), "Executed steps"],

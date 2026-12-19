@@ -49,7 +49,8 @@ export function Composer({
   const { error, busy, submit } = useAction();
   const [steps, setSteps] = useState<StepInput[]>(
     () =>
-      copy?.steps.map(({ runner, kind, review, prompt, includePrevious }) => ({
+      copy?.steps.map(({ runner, kind, review, prompt, includePrevious, dependsOn }) => ({
+        dependsOn,
         runner,
         kind,
         review,
@@ -73,7 +74,7 @@ export function Composer({
     >
       <DialogTitle>{copy ? "Run again" : "New run"}</DialogTitle>
       <DialogDescription>
-        {project.name} · Steps execute in order using current worker settings.
+        {project.name} · Steps use current worker settings and wait for their dependencies.
       </DialogDescription>
       <label>
         Run name
@@ -109,7 +110,13 @@ export function Composer({
                     setSteps(
                       steps
                         .filter((_, n) => n !== i)
-                        .map((s, n) => (n ? s : { ...s, includePrevious: false })),
+                        .map((s, n) => ({
+                          ...s,
+                          includePrevious: n > 0 && n !== i && s.includePrevious,
+                          dependsOn: s.dependsOn
+                            ?.filter((d) => d !== i + 1)
+                            .map((d) => (d > i + 1 ? d - 1 : d)),
+                        })),
                     )
                   }
                 >
@@ -148,6 +155,31 @@ export function Composer({
                 </select>
               </label>
             </div>
+            {i > 0 && (
+              <details>
+                <summary className="cursor-pointer text-sm">
+                  Wait for · {(step.dependsOn ?? [i]).join(", ") || "No dependencies"}
+                </summary>
+                {steps.slice(0, i).map((_, n) => {
+                  const deps = step.dependsOn ?? [i];
+                  return (
+                    <label key={n} className="toggle mt-2">
+                      <input
+                        type="checkbox"
+                        checked={deps.includes(n + 1)}
+                        disabled={step.includePrevious && n + 1 === i}
+                        onChange={(e) =>
+                          change(i, {
+                            dependsOn: e.target.checked ? [...deps, n + 1] : deps.filter((d) => d !== n + 1),
+                          })
+                        }
+                      />
+                      Step {n + 1}
+                    </label>
+                  );
+                })}
+              </details>
+            )}
             {!floor.online.includes(step.runner) && (
               <small>Queued until {worker.displayName} is online.</small>
             )}
@@ -176,7 +208,14 @@ export function Composer({
                     <input
                       type="checkbox"
                       checked={step.includePrevious}
-                      onChange={(e) => change(i, { includePrevious: e.target.checked })}
+                      onChange={(e) =>
+                        change(i, {
+                          includePrevious: e.target.checked,
+                          dependsOn: e.target.checked
+                            ? [...new Set([...(step.dependsOn ?? []), i])]
+                            : step.dependsOn,
+                        })
+                      }
                     />
                     Send the previous output as context
                   </label>
@@ -370,7 +409,11 @@ export function Inspector({
           )}
           {isFinished(run.status) ? (
             <Button
-              disabled={project?.archived || run.steps.some((s) => s.files?.length || s.retired)}
+              disabled={
+                project?.archived ||
+                run.steps.length > 8 ||
+                run.steps.some((s) => s.files?.length || s.retired)
+              }
               onClick={() => rerun(run)}
             >
               <RotateCcw />

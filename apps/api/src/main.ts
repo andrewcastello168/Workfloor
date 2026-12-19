@@ -71,6 +71,8 @@ class AppModule {}
 async function start() {
   const app = await NestFactory.create(AppModule);
   app.use((req: IncomingMessage, res: ServerResponse, next: () => void) => {
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("X-Content-Type-Options", "nosniff");
     if (!localRequest(req)) {
       res.writeHead(403).end();
       return;

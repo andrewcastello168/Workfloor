@@ -15,6 +15,7 @@ import {
   WorkflowConflict,
   changeTeam,
   nextMessage,
+  expireRequests,
   sendMessage,
   conversation,
   decide,
@@ -393,4 +394,31 @@ test("a fast check emits durable start and completion events between snapshots",
     (await snapshot(db)).activity.map((a) => a.event),
     ["completed", "running"],
   );
+});
+
+test("expired planner requests cannot be claimed and earlier usage is preserved", async (t) => {
+  const db = await database(t);
+  await db.migrate.latest();
+  const planner = { engine: "cli" as const, model: "fixture" };
+  await db("runners").update({ heartbeat: db.fn.now(), capabilities: { planner } });
+  await db("turns").insert({
+    ...planner,
+    projectId: defaultProject,
+    message: "First",
+    status: "answered",
+    inputTokens: 9,
+    outputTokens: 2,
+  });
+  const [stale] = await db("turns")
+    .insert({ ...planner, projectId: defaultProject, message: "Later", createdAt: new Date(0) })
+    .returning("*");
+  assert.equal(await nextMessage(db, planner), undefined);
+  await expireRequests(db);
+  const history = await conversation(db, defaultProject);
+  assert.equal(history.turns.at(-1)?.status, "failed");
+  assert.ok(history.usage);
+  assert.equal(Number(history.usage.input), 9);
+  assert.equal(Number(history.usage.output), 2);
+  await sendMessage(db, defaultProject, { ...planner, after: stale.id, message: "New message" });
+  assert.equal((await nextMessage(db, planner))?.turn.message, "New message");
 });

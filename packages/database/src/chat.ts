@@ -37,14 +37,19 @@ export function sendMessage(db: Knex, projectId: string, body: Message) {
   });
 }
 
+// A runner can restart with a different allowlist. Expire unclaimed turns as
+// well as timed-out requests so a changed model cannot strand a project.
+export async function expireRequests(db: Knex) {
+  await db("turns")
+    .where((q) => q.where({ status: "queued" }).whereRaw(`"createdAt" < now() - interval '3 minutes'`))
+    .orWhere((q) => q.where({ status: "planning" }).whereRaw(`"startedAt" < now() - interval '3 minutes'`))
+    .update({ status: "failed", reply: "Planner unavailable. Check provider history before resending." });
+}
 export async function nextMessage(db: Knex, planner: Planner) {
   return db.transaction(async (tx) => {
-    await tx("turns")
-      .where({ status: "planning" })
-      .whereRaw(`"startedAt" < now() - interval '3 minutes'`)
-      .update({ status: "failed", reply: "Planner disconnected. Check provider history before resending." });
     const turn: Turn | undefined = await tx("turns")
       .where({ status: "queued", ...planner })
+      .whereRaw(`"createdAt" >= now() - interval '3 minutes'`)
       .forUpdate()
       .skipLocked()
       .orderBy("id")

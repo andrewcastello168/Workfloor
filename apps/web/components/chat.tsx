@@ -25,7 +25,10 @@ export function Chat({ project, runs, show }: { project: Project; runs: Run[]; s
   }, [waiting]);
   useEffect(() => {
     const el = transcript.current;
-    if (el) el.scrollTop = el.scrollHeight;
+    if (el) {
+      const latest = el.lastElementChild as HTMLElement | null;
+      el.scrollTop = latest ? latest.offsetTop - el.offsetTop : el.scrollHeight;
+    }
   }, [last?.id, last?.status]);
   return (
     <section className="conversation card" aria-label="Project conversation">
