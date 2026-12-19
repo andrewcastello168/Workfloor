@@ -32,7 +32,7 @@ Compose runs PostgreSQL 17 on loopback port 5432 using a named volume and develo
 3. Start the run. Expand the first result, enter a review note and approve or reject the second step. **Runs** supports search, status filters and pagination. **Run again** opens an editable copy using current worker settings.
 4. Check **Usage** for execution time, counts and available token totals by worker, engine and model. Archive finished projects from the project picker and restore them there later. The default project stays available.
 
-A run contains one to eight steps. Manual steps and migrated runs form a chain. Plans and POST /api/runs can specify `dependsOn`, an array of earlier one-based step numbers. An empty array permits immediate execution. Steps with multiple parents wait for all of them. Failures cancel dependent work and leave independent branches running. Pause a queued run immediately or request a pause after the running step when more steps remain. Resume, undo a pending pause, or cancel the run. Cancellation is cooperative and cannot recall an external request already sent. Rejecting a gated step or cancelling a run stops outstanding work. The inspector retains intervention history.
+A run contains one to eight steps. Manual steps default to a chain. Expand **Wait for** to change their dependencies. Migrated runs keep their original order. Plans and POST /api/runs can specify `dependsOn`, an array of earlier one-based step numbers. An empty array permits immediate execution. Steps with multiple parents wait for all of them. Failures cancel dependent work and leave independent branches running. Pause a queued run immediately or request a pause after the running step when more steps remain. Resume, undo a pending pause, or cancel the run. Cancellation is cooperative and cannot recall an external request already sent. Rejecting a gated step or cancelling a run stops outstanding work. The inspector retains intervention history.
 
 Open **Workers → Manage team** to add a new local specialist, assign an existing profile or remove an idle member. Projects start with four assigned workers. Membership, pending reviews, runs and usage are scoped to a project. Profiles, execution settings and desk availability are shared across assignments. The runner discovers membership changes automatically. Each project supports 1–32 members. Unfinished responsibilities block removal. Historical results stay attached to the original worker. Use the office controls to zoom, pan, expand or switch lighting. **Settings** controls animation. Lighting, motion and the selected project persist in the browser.
 
@@ -113,6 +113,7 @@ curl -fsS http://127.0.0.1:3000/api/runs \
 | `pnpm test` | Schemas, file scans, subprocesses and provider contracts using fixtures |
 | `pnpm test:integration` | Migrations, rollback, claims, lease recovery, handoffs, approvals, usage and cancellation. Requires PostgreSQL schema creation privileges |
 | `pnpm build` | Production builds for all five packages |
+| `pnpm test:system` | Fresh schema and disposable Git workspace with fixture-based planner and checkpoint tests |
 | `pnpm test:e2e` | Chromium against the running stack, including a real queued check and live WebSocket updates |
 
 Use a dedicated database for browser tests. They create runs and archived projects and temporarily change Nova's profile, restoring it in test cleanup. Start all three services. Install Chromium once with `pnpm exec playwright install chromium` or export `CHROMIUM_PATH` for an installed Chromium. In another terminal run `pnpm test:e2e`. Set `WEB_URL` to override the local web address. The tests check enabled providers at the approval gate and reject the prompts without invoking a live model.
@@ -142,3 +143,13 @@ A revision may add members, change future task roles and models, replace queued 
 ## Live office
 
 The office follows the selected project. Switch rooms above the desks for teams larger than four. Workers finishing an assignment after removal stay visible until they finish. The activity strip opens a history of task starts, completions, failures, approvals and handoffs. Migration 009 logs transitions in the same database transaction as the task update. The office shows up to 24 project events from the latest 128 workspace events. The typing animation requires a running task and an online desk. Fast tasks can complete between frames and still appear in the activity history.
+
+### Full isolated system check
+
+With PostgreSQL running locally, stop other services using the same ports. Run `pnpm build` followed by `pnpm test:system`. Use the same `API_PORT` for both commands. The production web server uses `TEST_WEB_PORT` (default 3141). Ensure Chromium is installed or set `CHROMIUM_PATH`. This suite creates its own temporary PostgreSQL schema and disposable Git repository, applies every migration, starts the built web, API and runner, runs Chromium, then verifies a checkpoint commit and the unchanged source tree. The account needs schema creation rights. The test uses a deterministic JSONL CLI fixture and a placeholder for the API model selector. It requires no real provider credentials.
+
+The regular browser suite checks existing services. It skips scenarios requiring the isolated planner or coding fixture. The system suite runs all browser scenarios. Use `pnpm lint`, `pnpm typecheck`, `pnpm test` and `pnpm test:integration` for the remaining checks.
+
+### Operational boundaries
+
+Use a private, trusted workstation. Browser framing is disabled, API responses are marked no-store, and HTTP and WebSocket traffic require local hosts and matching browser origins. Any process with local access can still operate the API. Set independent credentials outside the checkout, restrict database access and back up PostgreSQL and checkpoint directories together. The planner requires an enabled runtime and can incur charges separately from workers. Only usage reported by the providers is counted. If requests expire, check provider history before manually sending again. Do not expose this installation to the public internet.

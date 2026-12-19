@@ -1,6 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
-import { claim, connect, finish, heartbeat, release, repoRoot, type Job } from "@workfloor/database";
+import {
+  expireRequests,
+  claim,
+  connect,
+  finish,
+  heartbeat,
+  release,
+  repoRoot,
+  type Job,
+} from "@workfloor/database";
 import { type Runner } from "@workfloor/shared";
 import { code } from "./coding";
 import { execute } from "./execute";
@@ -64,6 +73,7 @@ console.log("Local execution ready for", config.roots.size, "workspace(s)");
 async function discover() {
   while (!stopping) {
     try {
+      await expireRequests(db);
       const projects: { team: string[] }[] = await db("projects").where({ archived: false }).select("team");
       const draining: string[] = await db("tasks").where({ status: "running" }).pluck("runner");
       assigned = new Set([...draining, ...projects.flatMap((p) => p.team)]);

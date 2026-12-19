@@ -18,7 +18,8 @@
     "typecheck": "turbo run typecheck && tsc -p tsconfig.tests.json --noEmit",
     "test": "turbo run test",
     "test:integration": "turbo run build --filter=@workfloor/database && tsx --test tests/integration.test.ts",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "test:system": "tsx tests/system.ts"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
