@@ -67,6 +67,7 @@ export async function createRun(db: Knex, input: RunInput, profiles = new Map<st
       return {
         ...s,
         dependsOn: prerequisites(s, index),
+        files: s.files ?? [],
         step: index + 1,
         title: input.steps.length === 1 ? input.title : actions[s.kind],
         review: ai || s.review,

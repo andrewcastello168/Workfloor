@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { claim, connect, finish, heartbeat, release, repoRoot, type Job } from "@workfloor/database";
 import { type Runner } from "@workfloor/shared";
+import { code } from "./coding";
 import { execute } from "./execute";
 import { configuration, promptJob } from "./providers";
 
@@ -28,6 +29,7 @@ async function processJob(job: Job, owner: string) {
   try {
     const root = config.roots.get(job.workspace);
     if (!root) return { status: "failed" as const, output: "Workspace unavailable on this runner." };
+    if (job.kind === "prompt" && job.files.length) return await code(job, config, abort.signal);
     if (job.kind === "prompt") return await promptJob(job, config, abort.signal);
     return await execute(root, job.kind, abort.signal);
   } finally {

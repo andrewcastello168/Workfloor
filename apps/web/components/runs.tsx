@@ -290,6 +290,18 @@ export function Inspector({
                     <ChevronDown size={16} />
                   </summary>
                   {step.dependsOn.length > 0 && <small>Depends on {step.dependsOn.join(", ")}</small>}
+                  {!!step.files?.length && (
+                    <p className="notice">
+                      Share these files from Git HEAD with the provider and allow an isolated commit:{" "}
+                      {step.files.join(", ")}. Original files stay unchanged.
+                    </p>
+                  )}
+                  {step.checkpoint && (
+                    <p>
+                      Checkpoint <code className="break-all">{step.checkpoint.commit}</code> in{" "}
+                      <code className="break-all">{step.checkpoint.folder}</code>
+                    </p>
+                  )}
                   {step.prompt && (
                     <>
                       <p>Instructions and prompt</p>
@@ -357,7 +369,10 @@ export function Inspector({
             </>
           )}
           {isFinished(run.status) ? (
-            <Button disabled={project?.archived} onClick={() => rerun(run)}>
+            <Button
+              disabled={project?.archived || run.steps.some((s) => s.files?.length)}
+              onClick={() => rerun(run)}
+            >
               <RotateCcw />
               Run again
             </Button>

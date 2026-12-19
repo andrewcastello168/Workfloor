@@ -47,7 +47,20 @@ export function configuration(root: string, env: NodeJS.ProcessEnv) {
       throw new Error("Planner requires an enabled engine/model");
     capabilities.planner = { engine, model };
   }
-  return { capabilities, roots, bin, key: env.OPENAI_API_KEY };
+  let storage: string | undefined;
+  if (env.WORKFLOOR_CHECKPOINTS) {
+    storage = realpathSync(env.WORKFLOOR_CHECKPOINTS);
+    if (
+      !isAbsolute(env.WORKFLOOR_CHECKPOINTS) ||
+      !statSync(storage).isDirectory() ||
+      [...roots.values()].some(
+        (r) => storage === r || storage!.startsWith(r + "/") || r.startsWith(storage! + "/"),
+      )
+    )
+      throw Error("Use a separate absolute checkpoint directory outside the workspace.");
+    capabilities.coding = true;
+  }
+  return { capabilities, roots, bin, storage, key: env.OPENAI_API_KEY };
 }
 
 type Config = ReturnType<typeof configuration>;

@@ -124,3 +124,9 @@ Enable an existing model with `WORKFLOOR_PLANNER=cli/<model>` or `api/<model>` o
 ## Approving plans
 
 The planner can ask questions or return a typed plan. Review the proposed profiles, exact step inputs, permissions and execution order in chat. Refine by sending another message. Only the latest proposal can start a run. Dismissing a proposal has no effect on existing work. Approval creates any new profiles, applies project membership and queues the plan in one transaction. Prompt steps retain a separate data-sharing confirmation. Unsupported model requests and invalid structured responses fail closed.
+
+## Isolated coding
+
+Editing is off by default. Create a private directory outside all trusted checkouts and set `WORKFLOOR_CHECKPOINTS` to its absolute path on the runner. The planner can then request a prompt with `files` listing up to four explicit, small JS/TS, CSS, Markdown or HTML paths. The plan and step gate disclose the scope. Approval shares those file contents from committed HEAD with the selected provider. Codex can also read the isolated clone. Review the files for private content first.
+
+Each coding task uses its own full local Git clone, excludes uncommitted changes and disconnects the origin. Only listed paths in existing directories can be created or replaced. The runner validates generated JSON, rejects traversal and symlinks, commits changes locally and records the commit, folder and diff. It never executes generated files, merges or pushes. Inspect with `git -C "$WORKFLOOR_CHECKPOINTS/<task-id>" show HEAD`. Follow-up tasks start from source HEAD. Integrate any accepted edits manually after review. Keep these private folders backed up, including interrupted attempts. A clone provides file isolation for trusted repositories, not an OS sandbox.

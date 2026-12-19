@@ -54,6 +54,7 @@ export const teamChange = z.discriminatedUnion("action", [
 ]);
 export type TeamChange = z.infer<typeof teamChange>;
 export interface Capabilities {
+  coding?: boolean;
   planner?: Planner;
   cli: string[];
   api: string[];
@@ -81,6 +82,31 @@ export const taskInput = z.strictObject({
 });
 export type TaskInput = z.infer<typeof taskInput>;
 export type Kind = TaskInput["kind"];
+const editPath = z
+  .string()
+  .max(180)
+  .regex(/^(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*\.(?:tsx?|jsx?|css|md|html)$/);
+export const editFiles = z
+  .array(editPath)
+  .max(4)
+  .refine((paths) => new Set(paths).size === paths.length);
+export const editResponse = z
+  .strictObject({
+    files: z
+      .array(
+        z.strictObject({
+          path: editPath,
+          content: z
+            .string()
+            .min(1)
+            .max(24576)
+            .refine((s) => !s.includes("\0")),
+        }),
+      )
+      .min(1)
+      .max(4),
+  })
+  .refine((r) => editFiles.safeParse(r.files.map((f) => f.path)).success);
 const dependencies = z.array(z.number().int().positive()).max(8).optional();
 function validGraph(steps: { dependsOn?: number[]; includePrevious: boolean }[]) {
   return steps.every(
@@ -102,8 +128,11 @@ const stepInput = z
     prompt: text.max(6000).default(""),
     includePrevious: z.boolean().default(false),
     dependsOn: dependencies,
+    files: editFiles.optional(),
   })
-  .refine((s) => (s.kind === "prompt" ? s.prompt.length > 0 : !s.prompt && !s.includePrevious));
+  .refine((s) =>
+    s.kind === "prompt" ? s.prompt.length > 0 : !s.files?.length && !s.prompt && !s.includePrevious,
+  );
 export const runInput = z
   .strictObject({ projectId: z.uuid(), title, steps: z.array(stepInput).min(1).max(8) })
   .refine((r) => !r.steps[0]?.includePrevious && validGraph(r.steps));
@@ -135,6 +164,8 @@ export interface Task {
   outputTokens: number | null;
 }
 export interface TaskDetail extends Task {
+  files: string[];
+  checkpoint: { base: string; commit: string; folder: string } | null;
   dependsOn: number[];
   output: string;
   prompt: string;
@@ -215,6 +246,7 @@ const plannedStep = z.strictObject({
   prompt: text.max(6000).default(""),
   includePrevious: z.boolean().default(false),
   dependsOn: dependencies,
+  files: editFiles.optional(),
   review: z.boolean().default(false),
 });
 export const proposalSchema = z
@@ -234,7 +266,7 @@ export const proposalSchema = z
           w &&
           (s.kind === "prompt"
             ? w.engine !== "local" && !!s.prompt && (i > 0 || !s.includePrevious)
-            : !s.prompt && !s.includePrevious)
+            : !s.files?.length && !s.prompt && !s.includePrevious)
         );
       })
     );
