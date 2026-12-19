@@ -49,7 +49,7 @@ export function PlanCard({
         <small>
           {previous
             ? "Revision · v" + previous.version + " → v" + (previous.version + 1)
-            : "Proposed plan · " + plan.team.length + " workers"}
+            : "Proposed plan · " + plan.team.length + (plan.team.length===1?" worker":" workers")}
         </small>
         <h2>{plan.title}</h2>
       </div>
@@ -106,7 +106,7 @@ export function PlanCard({
           <p>Impact · {revision.impact}</p>
           <p>Rework · {revision.rework}</p>
           <small>
-            {revision.changes.filter((c) => c.task && c.step > previous.tasks.length).length} additional tasks
+            Additional tasks · {revision.changes.filter((c) => c.task && c.step > previous.tasks.length).length}
             · Token estimate unavailable. Active and completed work stays intact.
           </small>
         </>

@@ -36,9 +36,20 @@ export function Chat({ project, runs, show }: { project: Project; runs: Run[]; s
           {planner ? engines[planner.engine] + " · " + planner.model : "Local checks"}
         </small>
       </div>
+      {planner && !last && (
+        <div className="welcome">
+          <h2>What would you like to build?</h2>
+          <p>Describe your goal. Review the team and tasks before any work starts.</p>
+        </div>
+      )}
       <div ref={transcript} aria-live="polite" className="thread">
         {data?.turns.map((turn) => (
           <article key={turn.id}>
+            {turn.target && (
+              <small className="justify-self-end">
+                {turn.target.title} · v{turn.target.version}
+              </small>
+            )}
             <p className="sent">{turn.message}</p>
             <p className={turn.status === "failed" ? "text-red-700" : ""}>
               {turn.reply || (turn.status === "queued" ? "Waiting for runner…" : "Planning…")}

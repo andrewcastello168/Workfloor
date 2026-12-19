@@ -21,6 +21,7 @@ export async function api<T>(path: string, body?: unknown, method = "POST"): Pro
 
 export function useFloor() {
   const [floor, setFloor] = useState<Floor>({
+    activity: [],
     online: [],
     active: [],
     recent: [],

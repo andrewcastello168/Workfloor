@@ -2,9 +2,11 @@
 
 WORKFLOOR is a local, single-user workspace for coordinating checks and optional AI prompts across customizable project teams. Pick a desk in the pixel office, create a run and inspect each result as the workers hand off the next step. The default setup runs real local checks without provider credentials.
 
-![Interactive office with four workers and completed local runs](docs/screenshots/office.png)
+![Conversation, activity log and office after six local checks](docs/screenshots/conversation.png)
 
-[Office at night](docs/screenshots/night.png) · [Step approval and review notes](docs/screenshots/review.png)
+[Proposal card](docs/screenshots/proposal.png) · [Mobile](docs/screenshots/mobile.png) · [Step review](docs/screenshots/review.png)
+
+The conversation screenshots use a test-only CLI fixture for planner responses. The local checks ran on the repository.
 
 ## Start locally
 
@@ -136,3 +138,7 @@ Each coding task uses its own full local Git clone, excludes uncommitted changes
 Select **Conversation scope → Revise** and choose the run. Sending shares the task prompts, status, dependencies and file names with the configured planner. Outputs and checkpoints stay out of the revision request. Review one consolidated card. **Keep current plan** dismisses the suggestion. **Approve revision** locks the latest run and rejects stale versions, started assignments, invalid dependencies or abandoned responsibilities. No other run is restarted.
 
 A revision may add members, change future task roles and models, replace queued tasks, explicitly retire them or append work up to 32 numbered slots. Revised prompt tasks return to approval. Removing a member requires resolving queued duties across the project. Already running tasks finish on the original worker. Completed tasks retain output, tokens and checkpoint references. Rework should be appended as new tasks. Each approved revision records before and after state. For a revised run, send its current `version` with step interventions.
+
+## Live office
+
+The office follows the selected project. Switch rooms above the desks for teams larger than four. Workers finishing an assignment after removal stay visible until they finish. The activity strip opens a history of task starts, completions, failures, approvals and handoffs. Migration 009 logs transitions in the same database transaction as the task update. The office shows up to 24 project events from the latest 128 workspace events. The typing animation requires a running task and an online desk. Fast tasks can complete between frames and still appear in the activity history.

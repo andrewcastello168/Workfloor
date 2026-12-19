@@ -208,6 +208,16 @@ export interface Usage {
   metered: number;
 }
 export interface Floor {
+  activity: {
+    id: number;
+    projectId: string;
+    taskId: string;
+    runId: string;
+    worker: string;
+    label: string;
+    event: string;
+    createdAt: string;
+  }[];
   online: Runner[];
   active: Task[];
   recent: Task[];

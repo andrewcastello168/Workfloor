@@ -381,3 +381,16 @@ test("an approval cannot replace a step that started while the proposal was open
   assert.equal((await details(db, run.id)).status, "running");
   assert.equal((await db("revisions")).length, 0);
 });
+
+test("a fast check emits durable start and completion events between snapshots", async (t) => {
+  const db = await database(t);
+  await db.migrate.latest();
+  const job = await enqueue(db, { kind: "overview", runner: "Nova" });
+  const owner = randomUUID();
+  await claim(db, "Nova", owner);
+  await finish(db, "Nova", owner, job.id, completed);
+  assert.deepEqual(
+    (await snapshot(db)).activity.map((a) => a.event),
+    ["completed", "running"],
+  );
+});
