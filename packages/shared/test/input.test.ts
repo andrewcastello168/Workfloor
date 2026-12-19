@@ -37,3 +37,16 @@ test("rejects unknown commands, extra fields, invalid runner and empty or long n
     assert.equal(taskInput.safeParse({ kind: "tests", runner: "Nova", ...override }).success, false);
   }
 });
+
+test("dependency edges point to unique earlier steps", () => {
+  const step = { runner: "Nova", kind: "overview" };
+  for (const invalid of [[0], [2], [3], [1, 1]])
+    assert.equal(
+      runInput.safeParse({
+        projectId: defaultProject,
+        title: "Invalid",
+        steps: [step, { ...step, dependsOn: invalid }],
+      }).success,
+      false,
+    );
+});

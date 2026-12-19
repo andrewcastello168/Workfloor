@@ -1,4 +1,4 @@
-import { actions, engines, permission, type Turn, type Project } from "@workfloor/shared";
+import { prerequisites, actions, engines, permission, type Turn, type Project } from "@workfloor/shared";
 import { Button } from "./ui/button";
 import { useAction } from "@/lib/query";
 import { api } from "@/lib/live";
@@ -65,6 +65,7 @@ export function PlanCard({
             · {s.worker}
             {s.prompt && <p>{s.prompt}</p>}
             <small>
+              {prerequisites(s, i).length ? "After " + prerequisites(s, i).join(", ") : "Ready immediately"} ·{" "}
               {permission(s.kind, plan.team.find((w) => w.displayName === s.worker)!.engine)}
               {s.includePrevious && " · share prior output"}
               {(s.kind === "prompt" || s.review) && " · review before execution"}
