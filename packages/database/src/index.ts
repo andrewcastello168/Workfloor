@@ -7,6 +7,7 @@ import { expired } from "./queue";
 export * from "./workflows";
 export * from "./queue";
 export * from "./teams";
+export * from "./chat";
 
 export const repoRoot = path.resolve(__dirname, "../../..");
 const envPath = path.join(repoRoot, ".env");

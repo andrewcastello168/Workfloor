@@ -203,3 +203,14 @@ test("add a project worker, execute a check and retire the membership", async ({
   await button("Confirm removal").click();
   await expect(page.getByText(name, { exact: true })).toHaveCount(0);
 });
+
+test("a planner clarification persists across reloads", async ({ page }) => {
+  test.skip(!process.env.WF_TEST_PLANNER, "Requires isolated test planner");
+  await office(page);
+  const prompt = page.getByRole("textbox", { name: "Message planner" });
+  await prompt.fill("fixture unclear");
+  await page.getByRole("button", { name: "Send message" }).click();
+  await expect(page.getByText("Which sign-in method do you prefer?", { exact: true }).last()).toBeVisible();
+  await page.reload();
+  await expect(page.getByText("Which sign-in method do you prefer?", { exact: true }).last()).toBeVisible();
+});

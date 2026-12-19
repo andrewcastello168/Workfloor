@@ -54,6 +54,7 @@ export const teamChange = z.discriminatedUnion("action", [
 ]);
 export type TeamChange = z.infer<typeof teamChange>;
 export interface Capabilities {
+  planner?: Planner;
   cli: string[];
   api: string[];
   roots: string[];
@@ -164,4 +165,27 @@ export interface Floor {
   workers: Worker[];
   projects: Project[];
   runs: Run[];
+}
+
+export const messageInput = z.strictObject({
+  message: text.min(1).max(6000),
+  after: z.number().int().nonnegative(),
+  engine: z.enum(["cli", "api"]),
+  model,
+});
+export type Message = z.infer<typeof messageInput>;
+export type Planner = Pick<Message, "engine" | "model">;
+export type Turn = Planner & {
+  id: number;
+  projectId: string;
+  message: string;
+  reply: string;
+  status: "queued" | "planning" | "answered" | "failed";
+  inputTokens: number | null;
+  outputTokens: number | null;
+};
+export interface Conversation {
+  turns: Turn[];
+  planner?: Planner;
+  usage: { input: string | null; output: string | null; reported: string };
 }

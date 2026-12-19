@@ -14,6 +14,9 @@ import {
   archiveProject,
   WorkflowConflict,
   changeTeam,
+  nextMessage,
+  sendMessage,
+  conversation,
 } from "@workfloor/database";
 import { defaultProject, runInput } from "@workfloor/shared";
 
@@ -203,4 +206,19 @@ test("new members belong to selected projects and unfinished handoffs prevent re
   assert.equal((await details(db, queued.runId)).steps[0].output, "verified");
   await changeTeam(db, other.id, { action: "add", worker: runner });
   assert.ok(await enqueue(db, { ...task, projectId: other.id }));
+});
+
+test("planner turns require the advertised provider and are claimed only once", async (t) => {
+  const db = await database(t);
+  await db.migrate.latest();
+  const planner = { engine: "cli" as const, model: "test" };
+  const input = { ...planner, message: "Hello", after: 0 };
+  await assert.rejects(sendMessage(db, defaultProject, input), WorkflowConflict);
+  await db("runners").update({ capabilities: { planner }, heartbeat: db.fn.now() });
+  const turn = await sendMessage(db, defaultProject, input);
+  await assert.rejects(sendMessage(db, defaultProject, input), WorkflowConflict);
+  const claims = await Promise.all([nextMessage(db, planner), nextMessage(db, planner)]);
+  assert.equal(claims.filter(Boolean).length, 1);
+  assert.equal((await conversation(db, defaultProject)).turns[0].id, turn.id);
+  assert.equal(await db("runs").first(), undefined);
 });

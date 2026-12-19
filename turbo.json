@@ -23,7 +23,7 @@
       "persistent": true,
       "passThroughEnv": [
         "OPENAI_API_KEY",
-        "WORKFLOOR_API_MODELS",
+        "WORKFLOOR_API_MODELS","WORKFLOOR_PLANNER",
         "WORKFLOOR_CLI_MODELS",
         "WORKFLOOR_CODEX_BIN",
         "WORKFLOOR_WORKSPACES",

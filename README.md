@@ -116,3 +116,7 @@ curl -fsS http://127.0.0.1:3000/api/runs \
 Use a dedicated database for browser tests. They create runs and archived projects and temporarily change Nova's profile, restoring it in test cleanup. Start all three services. Install Chromium once with `pnpm exec playwright install chromium` or export `CHROMIUM_PATH` for an installed Chromium. In another terminal run `pnpm test:e2e`. Set `WEB_URL` to override the local web address. The tests check enabled providers at the approval gate and reject the prompts without invoking a live model.
 
 For a production smoke test, stop `pnpm dev`, run `pnpm build` and launch the three service commands above with `start` in place of `dev`. Leave PostgreSQL running.
+
+## Project conversation
+
+Enable an existing model with `WORKFLOOR_PLANNER=cli/<model>` or `api/<model>` on the runner. No manual worker configuration is required. The Send button authorizes a planning request to the displayed provider. Each request includes the message, project name and description, team profiles and the last eight answered turns. Codex can also read the selected checkout. Keep private data out of these inputs. The office shows the latest 50 turns. A planner without credentials stays unavailable, and local checks remain accessible through **New run**. Requests time out after two minutes. Interrupted requests are never retried automatically.
