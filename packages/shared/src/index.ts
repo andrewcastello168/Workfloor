@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 export const runners = ["Nova", "Atlas", "Pixel", "Sage"] as const;
-export type Runner = (typeof runners)[number];
+export type Runner = string;
 export const templates = {
   types: "Check TypeScript types",
   tests: "Run unit tests",
@@ -29,9 +29,12 @@ export type Status = Exclude<RunStatus, "review" | "paused">;
 export const isFinished = (status: RunStatus) => finished.some((s) => s === status);
 
 // PostgreSQL text columns reject U+0000.
-const text = z.string().trim().refine((value) => !value.includes("\0"));
+const text = z
+  .string()
+  .trim()
+  .refine((value) => !value.includes("\0"));
 const title = text.min(1).max(80);
-const runner = z.enum(runners);
+export const runner = z.union([z.enum(runners), z.uuid()]);
 const model = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/);
 export const workerInput = z
   .strictObject({
@@ -44,6 +47,12 @@ export const workerInput = z
   })
   .refine((w) => (w.engine === "local") === (w.model === null));
 export type WorkerInput = z.infer<typeof workerInput>;
+export const teamChange = z.discriminatedUnion("action", [
+  z.strictObject({ action: z.literal("create"), profile: workerInput }),
+  z.strictObject({ action: z.literal("add"), worker: runner }),
+  z.strictObject({ action: z.literal("remove"), worker: runner }),
+]);
+export type TeamChange = z.infer<typeof teamChange>;
 export interface Capabilities {
   cli: string[];
   api: string[];
@@ -62,7 +71,7 @@ export const projectInput = z.strictObject({
     .regex(/^[a-zA-Z0-9_-]{1,32}$/)
     .default("default"),
 });
-export type Project = z.infer<typeof projectInput> & { id: string; archived: boolean };
+export type Project = z.infer<typeof projectInput> & { id: string; archived: boolean; team: Runner[] };
 export const taskInput = z.strictObject({
   kind: z.enum(Object.keys(templates) as (keyof typeof templates)[]),
   runner,

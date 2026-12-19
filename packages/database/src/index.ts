@@ -6,6 +6,7 @@ import { listRuns } from "./workflows";
 import { expired } from "./queue";
 export * from "./workflows";
 export * from "./queue";
+export * from "./teams";
 
 export const repoRoot = path.resolve(__dirname, "../../..");
 const envPath = path.join(repoRoot, ".env");

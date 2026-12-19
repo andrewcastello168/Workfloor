@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { claim, connect, finish, heartbeat, release, repoRoot, type Job } from "@workfloor/database";
-import { runners, type Runner } from "@workfloor/shared";
+import { type Runner } from "@workfloor/shared";
 import { execute } from "./execute";
 import { configuration, promptJob } from "./providers";
 
@@ -34,9 +34,11 @@ async function processJob(job: Job, owner: string) {
   }
 }
 
+const desks = new Map<Runner, Promise<void>>();
+let assigned = new Set<Runner>();
 async function work(runner: Runner) {
   let owner = randomUUID();
-  while (!stopping) {
+  while (!stopping && assigned.has(runner)) {
     try {
       const job = await claim(db, runner, owner, config.capabilities);
       if (!job) {
@@ -56,4 +58,27 @@ async function work(runner: Runner) {
 }
 
 console.log("Local execution ready for", config.roots.size, "workspace(s)");
-void Promise.all(runners.map(work)).finally(() => db.destroy());
+async function discover() {
+  while (!stopping) {
+    try {
+      const projects: { team: string[] }[] = await db("projects").where({ archived: false }).select("team");
+      assigned = new Set(projects.flatMap((p) => p.team));
+      for (const id of assigned)
+        if (!desks.has(id)) {
+          desks.set(
+            id,
+            work(id)
+              .catch(() => console.error("Desk disconnected", id))
+              .finally(() => {
+                desks.delete(id);
+              }),
+          );
+        }
+    } catch {
+      console.error("Unable to load project teams.");
+    }
+    await delay(1000);
+  }
+  await Promise.all(desks.values());
+}
+void discover().finally(() => db.destroy());

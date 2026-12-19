@@ -18,10 +18,10 @@ import {
   CirclePause,
   Sparkles,
   Workflow,
+  UsersRound,
   type LucideIcon,
 } from "lucide-react";
 import {
-  runners,
   statusLabels,
   engines,
   type Run,
@@ -218,12 +218,14 @@ export function RunList({
 }
 
 export function WorkerList({
+  manage,
   floor,
   select,
   more,
 }: {
   floor: Floor;
   select: (worker: Worker) => void;
+  manage: () => void;
   more?: () => void;
 }) {
   return (
@@ -236,9 +238,8 @@ export function WorkerList({
           </button>
         </header>
       )}
-      {runners.map((name) => {
-        const worker = floor.workers.find((w) => w.name === name);
-        if (!worker) return null;
+      {floor.workers.slice(0, more ? 4 : undefined).map((worker) => {
+        const name = worker.name;
         const active = floor.active.find((t) => t.runner === name);
         const review = floor.runs.find((r) => r.runner === name && r.status === "review");
         const online = floor.online.includes(name);
@@ -268,6 +269,11 @@ export function WorkerList({
           </button>
         );
       })}
+      {!more && (
+        <button className="card worker-card justify-center text-primary" onClick={manage}>
+          <UsersRound /> Manage team
+        </button>
+      )}
     </section>
   );
 }

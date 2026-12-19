@@ -21,6 +21,7 @@ import {
   connect,
   archiveProject,
   createRun,
+  changeTeam,
   details,
   enqueue,
   intervene,
@@ -36,7 +37,7 @@ import {
   taskInput,
   workerInput,
   type Runner,
-  runners,
+  teamChange,
 } from "@workfloor/shared";
 
 @Injectable()
@@ -121,10 +122,11 @@ export class Workflows {
 
   @Get("workers/:name")
   async worker(@Param("name") name: Runner) {
-    if (!runners.includes(name)) throw new NotFoundException();
-    return this.db("runners")
+    const worker = await this.db("runners")
       .where({ name })
       .first("name", "role", "displayName", "avatar", "engine", "model", "instructions", "capabilities");
+    if (!worker) throw new NotFoundException();
+    return worker;
   }
 
   @Patch("workers/:name")
@@ -167,6 +169,11 @@ export class Workflows {
     const [project] = await unique(this.db("projects").where({ id }).update(data).returning("*"));
     if (!project) throw new NotFoundException();
     return project;
+  }
+
+  @Post("projects/:id/team")
+  team(@Param("id", ParseUUIDPipe) id: string, @Body() body: unknown) {
+    return unique(changeTeam(this.db, id, parse(teamChange, body)));
   }
 
   @Get("projects/:id/usage")

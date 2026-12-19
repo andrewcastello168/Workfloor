@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Maximize, Minimize, Minus, Plus, Moon, Sun } from "lucide-react";
-import { runners, type Floor, type Worker } from "@workfloor/shared";
+import { type Floor, type Worker } from "@workfloor/shared";
 import { person, spots } from "@/lib/art/people";
 import type { Activity } from "@/lib/art/scene";
 
@@ -41,7 +41,15 @@ export function Office({
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [night, setNight] = useState(false);
-  const activity = useRef<Activity>({ running: [], animate, night, avatars: [], online: [], review: [] });
+  const activity = useRef<Activity>({
+    running: [],
+    animate,
+    night,
+    ids: [],
+    avatars: [],
+    online: [],
+    review: [],
+  });
   useEffect(() => {
     setNight(localStorage.getItem("officeNight") === "true");
   }, []);
@@ -54,7 +62,8 @@ export function Office({
       running: floor.active.map((task) => task.runner),
       animate,
       night,
-      avatars: runners.map((name, i) => floor.workers.find((w) => w.name === name)?.avatar ?? i),
+      ids: floor.workers.map((w) => w.name),
+      avatars: floor.workers.map((w) => w.avatar),
       online: floor.online,
       review: floor.runs.filter((r) => r.status === "review").map((r) => r.runner),
     };
@@ -110,9 +119,8 @@ export function Office({
       >
         <div className="scene" style={{ width: zoom + "%", minWidth: 8.5 * zoom }}>
           <canvas ref={canvas} width={640} height={196} aria-label="Live pixel office" />
-          {runners.map((name, i) => {
-            const worker = floor.workers.find((w) => w.name === name);
-            if (!worker) return null;
+          {floor.workers.slice(0, 4).map((worker, i) => {
+            const name = worker.name;
             const active = floor.active.find((task) => task.runner === name);
             const review = floor.runs.some((r) => r.runner === name && r.status === "review");
             const { x, y } = spots[i];

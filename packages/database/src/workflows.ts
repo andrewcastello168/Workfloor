@@ -49,7 +49,9 @@ export async function createRun(db: Knex, input: RunInput) {
     if (!project || project.archived) throw new WorkflowConflict("Select an active project.");
     const workers: (Worker & { instructions: string })[] = await tx("runners");
     const steps = input.steps.map((s, index) => {
-      const worker = workers.find((w) => w.name === s.runner)!;
+      const worker = workers.find((w) => w.name === s.runner);
+      if (!worker || !project.team.includes(s.runner))
+        throw new WorkflowConflict("Choose a member of the project team.");
       const ai = s.kind === "prompt";
       if (
         ai &&

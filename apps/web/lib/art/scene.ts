@@ -1,9 +1,10 @@
 import { Application, Sprite, Texture } from "pixi.js";
-import { runners, type Runner } from "@workfloor/shared";
+import { type Runner } from "@workfloor/shared";
 import { room, display, cat } from "./room";
 import { person, spots } from "./people";
 
 export type Activity = {
+  ids: Runner[];
   running: Runner[];
   animate: boolean;
   night: boolean;
@@ -63,11 +64,12 @@ export async function drawOffice(canvas: HTMLCanvasElement, current: () => Activ
     pet.texture = pets[frame % 54 >= 48 ? 1 : 0];
     background.texture = rooms[Number(activity.night)];
     crew.forEach(({ character, monitor }, i) => {
+      character.visible = monitor.visible = !!activity.ids[i];
       const frames = faces[activity.avatars[i] ?? i];
-      const online = activity.online.includes(runners[i]);
+      const online = activity.online.includes(activity.ids[i]);
       character.alpha = online ? 1 : 0.56;
-      monitor.tint = online ? (activity.review.includes(runners[i]) ? 0xffbc57 : 0xffffff) : 0x656477;
-      const active = online && running.includes(runners[i]);
+      monitor.tint = online ? (activity.review.includes(activity.ids[i]) ? 0xffbc57 : 0xffffff) : 0x656477;
+      const active = online && running.includes(activity.ids[i]);
       const blinking = (frame + 7 * i) % 37 === 1;
       character.y = spots[i].y - Number(animate && (frame + 5 * i) % 24 >= 12);
       character.texture = frames[blinking ? 1 : active && frame % 2 ? 2 : 0];

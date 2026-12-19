@@ -13,6 +13,7 @@ import {
   usage,
   archiveProject,
   WorkflowConflict,
+  changeTeam,
 } from "@workfloor/database";
 import { defaultProject, runInput } from "@workfloor/shared";
 
@@ -38,7 +39,7 @@ test("migrate existing tasks and roll back without losing them", async (t) => {
     .returning("*");
   await db.migrate.latest();
   assert.equal((await details(db, legacy.id)).steps[0].output, "preserved");
-  await db.migrate.down();
+  await db.migrate.rollback();
   assert.equal((await db("tasks").first()).output, "preserved");
 });
 
@@ -171,4 +172,35 @@ test("cancel, reject and failure stop downstream jobs, protect archives and igno
     enqueue(db, { projectId: project.id, kind: "git", runner: "Atlas" }),
     WorkflowConflict,
   );
+});
+
+test("new members belong to selected projects and unfinished handoffs prevent removal", async (t) => {
+  const db = await database(t);
+  await db.migrate.latest();
+  const [other] = await db("projects").insert({ name: "Second" }).returning("*");
+  const project = await changeTeam(db, defaultProject, {
+    action: "create",
+    profile: {
+      displayName: "Emma",
+      role: "Operations",
+      avatar: 4,
+      engine: "local",
+      model: null,
+      instructions: "",
+    },
+  });
+  const runner = project.team.at(-1)!;
+  const task = { kind: "git" as const, runner };
+  await assert.rejects(enqueue(db, { ...task, projectId: other.id }), WorkflowConflict);
+  const queued = await enqueue(db, task);
+  const remove = () => changeTeam(db, defaultProject, { action: "remove", worker: runner });
+  await assert.rejects(remove(), WorkflowConflict);
+  const owner = randomUUID();
+  assert.equal((await claim(db, runner, owner))?.id, queued.id);
+  await assert.rejects(remove(), WorkflowConflict);
+  await finish(db, runner, owner, queued.id, completed);
+  await remove();
+  assert.equal((await details(db, queued.runId)).steps[0].output, "verified");
+  await changeTeam(db, other.id, { action: "add", worker: runner });
+  assert.ok(await enqueue(db, { ...task, projectId: other.id }));
 });

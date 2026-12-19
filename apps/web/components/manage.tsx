@@ -177,7 +177,7 @@ export function WorkerPanel({
       {error && <p role="alert">{error}</p>}
       {assigned.length > 0 && (
         <>
-          <h3>Latest runs across projects</h3>
+          <h3>Latest project runs</h3>
           <div className="card">
             <RunRows runs={assigned.slice(0, 4)} workers={floor.workers} show={show} />
           </div>
@@ -221,7 +221,9 @@ function Customize({
       }}
     >
       <DialogTitle>Customize worker</DialogTitle>
-      <DialogDescription>Changes apply to new runs. Local checks always use the runner.</DialogDescription>
+      <DialogDescription>
+        This profile is shared across assigned projects. Changes apply to new runs.
+      </DialogDescription>
       <fieldset>
         <legend>Appearance</legend>
         <div className="mt-2 grid grid-cols-5 gap-2">
@@ -290,5 +292,119 @@ function Customize({
       {error && <p role="alert">{error}</p>}
       <Button disabled={busy || (engine !== "local" && !choices.length)}>Save changes</Button>
     </form>
+  );
+}
+
+export function Team({ project, floor, close }: { project: Project; floor: Floor; close: () => void }) {
+  const { error, busy, submit } = useAction();
+  const [remove, setRemove] = useState<Worker>();
+  const other = floor.workers.filter((w) => !project.team.includes(w.name));
+  const change = (body: unknown) =>
+    submit(async () => {
+      await api("projects/" + project.id + "/team", body);
+      close();
+    });
+  return (
+    <>
+      <DialogTitle>{project.name} team</DialogTitle>
+      <DialogDescription>
+        Keep the starter team or bring in another specialist. Profiles can work across projects.
+      </DialogDescription>
+      {remove ? (
+        <>
+          <p>
+            Remove {remove.displayName} from this project? Run history stays available. Workers with
+            unfinished tasks must stay assigned.
+          </p>
+          <div className="actions">
+            <Button variant="outline" onClick={() => setRemove(undefined)}>
+              Back
+            </Button>
+            <Button disabled={busy} onClick={() => change({ action: "remove", worker: remove.name })}>
+              Confirm removal
+            </Button>
+          </div>
+        </>
+      ) : (
+        <>
+          <div className="divide-y">
+            {floor.workers
+              .filter((w) => project.team.includes(w.name))
+              .map((w) => (
+                <div key={w.name} className="flex gap-3 py-2 items-center">
+                  <Avatar index={w.avatar} />
+                  <span className="flex-1 truncate">
+                    {w.displayName} · {w.role}
+                  </span>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    aria-label={"Remove " + w.displayName}
+                    disabled={project.team.length <= 1 || busy}
+                    onClick={() => setRemove(w)}
+                  >
+                    Remove
+                  </Button>
+                </div>
+              ))}
+          </div>
+          {other.length > 0 && (
+            <form
+              className="flex items-end gap-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void change({ action: "add", worker: new FormData(e.currentTarget).get("worker") });
+              }}
+            >
+              <label className="flex-1">
+                Existing worker
+                <select name="worker">
+                  {other.map((w) => (
+                    <option key={w.name} value={w.name}>
+                      {w.displayName}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <Button disabled={busy} variant="outline">
+                Add to team
+              </Button>
+            </form>
+          )}
+          <form
+            className="stack"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void change({
+                action: "create",
+                profile: {
+                  ...Object.fromEntries(new FormData(e.currentTarget)),
+                  avatar: project.team.length % 5,
+                  instructions: "",
+                  engine: "local",
+                  model: null,
+                },
+              });
+            }}
+          >
+            <div className="grid grid-cols-2 gap-2">
+              <label>
+                Name
+                <input required name="displayName" maxLength={18} placeholder="Emma" />
+              </label>
+              <label>
+                Role
+                <input required name="role" maxLength={48} placeholder="Security engineer" />
+              </label>
+            </div>
+            <Button disabled={busy}>
+              <Plus />
+              Create worker
+            </Button>
+          </form>
+        </>
+      )}
+      {error && <p role="alert">{error}</p>}
+    </>
   );
 }

@@ -80,7 +80,20 @@ export function Composer({
         <input name="title" maxLength={80} placeholder={placeholder} defaultValue={copy?.title} />
       </label>
       {steps.map((step, i) => {
-        const worker = floor.workers.find((w) => w.name === step.runner)!;
+        const worker = floor.workers.find((w) => w.name === step.runner);
+        if (!worker)
+          return (
+            <div key={i} role="alert">
+              Step {i + 1} needs a new worker.{" "}
+              <button
+                type="button"
+                className="text-primary"
+                onClick={() => change(i, { runner: floor.workers[0].name })}
+              >
+                Assign to {floor.workers[0]?.displayName}
+              </button>
+            </div>
+          );
         const ai = step.kind === "prompt";
         return (
           <fieldset className="step" key={i}>
@@ -188,7 +201,9 @@ export function Composer({
           type="button"
           variant="outline"
           disabled={steps.length >= 8}
-          onClick={() => setSteps([...steps, initial(floor.workers[steps.length % 4].name)])}
+          onClick={() =>
+            setSteps([...steps, initial(floor.workers[steps.length % floor.workers.length].name)])
+          }
         >
           <Plus />
           Add step
@@ -196,6 +211,8 @@ export function Composer({
         <Button
           disabled={
             busy ||
+            !floor.workers.length ||
+            steps.some((s) => !floor.workers.some((w) => w.name === s.runner)) ||
             steps.some(
               (s) =>
                 s.kind === "prompt" &&
