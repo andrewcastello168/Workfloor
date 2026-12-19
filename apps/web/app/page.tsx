@@ -21,6 +21,7 @@ import {
   type RunDetail,
   type Project,
 } from "@workfloor/shared";
+import { Chat } from "@/components/chat";
 import { Office, Avatar } from "@/components/office";
 import { RunList, WorkerList, UsageView } from "@/components/lists";
 import { WorkerPanel, Projects, Team } from "@/components/manage";
@@ -149,7 +150,7 @@ export default function Home() {
               <span className="truncate">{project?.name ?? "Projects"}</span>
               <ChevronDown />
             </Button>
-            <Button disabled={!project} onClick={() => create()}>
+            <Button variant="outline" disabled={!project} onClick={() => create()}>
               <Plus strokeWidth={2.4} />
               New run
             </Button>
@@ -163,6 +164,7 @@ export default function Home() {
             <strong>Review →</strong>
           </button>
         )}
+        {office && project && <Chat key={project.id} project={project} />}
         {office && <Office floor={scoped} select={select} animate={animate} />}
         {project ? (
           <div className={office ? "cards" : ""}>

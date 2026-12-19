@@ -22,6 +22,8 @@ import {
   archiveProject,
   createRun,
   changeTeam,
+  conversation,
+  sendMessage,
   details,
   enqueue,
   intervene,
@@ -38,6 +40,7 @@ import {
   workerInput,
   type Runner,
   teamChange,
+  messageInput,
 } from "@workfloor/shared";
 
 @Injectable()
@@ -169,6 +172,15 @@ export class Workflows {
     const [project] = await unique(this.db("projects").where({ id }).update(data).returning("*"));
     if (!project) throw new NotFoundException();
     return project;
+  }
+
+  @Get("projects/:id/chat")
+  chat(@Param("id", ParseUUIDPipe) id: string) {
+    return conversation(this.db, id);
+  }
+  @Post("projects/:id/chat")
+  send(@Param("id", ParseUUIDPipe) id: string, @Body() body: unknown) {
+    return sendMessage(this.db, id, parse(messageInput, body));
   }
 
   @Post("projects/:id/team")

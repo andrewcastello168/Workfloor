@@ -5,6 +5,7 @@ import { type Runner } from "@workfloor/shared";
 import { execute } from "./execute";
 import { configuration, promptJob } from "./providers";
 
+import { plan } from "./planner";
 const db = connect();
 const config = configuration(process.env.WORKFLOOR_ROOT || repoRoot, process.env);
 let stopping = false;
@@ -81,4 +82,4 @@ async function discover() {
   }
   await Promise.all(desks.values());
 }
-void discover().finally(() => db.destroy());
+void Promise.all([discover(), plan(db, config, () => stopping)]).finally(() => db.destroy());
