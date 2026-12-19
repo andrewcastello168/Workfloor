@@ -355,3 +355,9 @@ textarea {display:block; border:1px solid #dcdee7; border-radius:9px; margin-top
 @media(max-width:850px){.library{grid-template-columns:minmax(0,1fr);gap:18px}.library-side{margin:0}}
 @media(max-width:680px){.sources{grid-template-columns:minmax(0,1fr)}.heading{flex-wrap:wrap}.heading select{width:min(40vw,200px)}.heading>div:first-child{max-width:100%}.book-foot{margin:0 13px}}
 @media(max-width:410px){nav button svg{display:none}}
+.sources .gateway{grid-column:1/-1}
+.gateway-form{display:grid;gap:14px;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr);align-items:end}
+.gateway-form p{grid-column:1/-1}
+.gateway-form button{justify-self:start}
+.gateway .connect-row select{max-width:100%}
+@media(max-width:680px){.gateway-form{grid-template-columns:minmax(0,1fr)}.gateway-form button{width:100%}.gateway-form input{font-size:16px}}

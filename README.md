@@ -64,6 +64,15 @@ Use **Settings → Connections**. On startup and **Refresh**, the runner checks 
 | Claude Code (`claude`) | Trusted PATH or `WORKFLOOR_CLAUDE_BIN`. Use `claude auth login`. Requires JSON auth status. Confirm model IDs manually. | Non-interactive JSON print mode, no built-in tools, empty strict MCP config, no saved session. Requires a CLI version supporting these flags. |
 | OpenAI API (`api`) | Session key or runner-only `OPENAI_API_KEY`. Lists models via `/v1/models`. | Responses API, storage disabled and 4,096 max output tokens. |
 | Anthropic API (`anthropic`) | Session key or runner-only `ANTHROPIC_API_KEY`. Lists models via `/v1/models`. | Messages API, 4,096 max output tokens. |
+| Custom API (`custom`) | Session key, public HTTPS endpoint, Bearer authentication and `GET /models`. | Non-streaming `POST /chat/completions`, text only. |
+
+### Add a compatible gateway
+
+1. Apply migration 011 with `pnpm db:migrate` before starting the app. Open **Settings → Connections → Custom API**.
+2. Enter a display name and the **exact API base URL** from the provider, including its version prefix if required. For example, a base of `https://provider.example/v1` produces `/v1/models` and `/v1/chat/completions`. Never put a key in the name or URL. Verify the host before submitting the session key. A provider such as InferHub must support these routes and Bearer authentication. Compatibility with a live InferHub account is unverified.
+3. Connect and enable a returned text model, then choose it as **Default AI planner** or in an individual worker’s **Execution** settings. Namespaced model IDs are preserved. Planner models must also follow the structured JSON instructions. The catalog check sends no inference request. Check the provider’s billing and privacy terms before sending a prompt.
+
+The first successful catalog check binds one gateway URL per database to prevent approved tasks from being redirected later. Disconnect or restart clears the key. Reconnect to the same URL with a new session key. The name, URL, selected model IDs and planner preference persist in PostgreSQL. Only public DNS names over HTTPS on port 443 with publicly routable IPv4 results are supported. Redirects, credentials in URLs, local endpoints and private address ranges are rejected. No reasoning overrides, streaming, tools, custom authentication headers or manual model fallback for this adapter. Usage is reported only when both token counters are present.
 
 The API and runner must run as the same OS user with matching database URL and temporary directory. A private Unix socket carries settings between them. Session keys pass through the local web/API process and stay in runner memory until disconnected or restarted. Do not use a public proxy, log request bodies, paste keys into chat, or store credentials in repository files. Use a secret manager or runner environment for persistent access. A trusted local process can operate this app. It is not a hosted multi-user service.
 

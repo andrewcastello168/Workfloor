@@ -465,3 +465,46 @@ test("a project draft survives setup without auto-sending or leaking into other 
     await switchPlanner(planner);
   }
 });
+test("mobile custom provider setup keeps model namespaces and clears the session field", async ({ page }) => {
+  test.skip(!process.env.WF_TEST_PLANNER, "Requires isolated browser fixtures");
+  const model = "vendor/model:fast";
+  const fixture = { name: "Test gateway", base: "https://gateway.example/v1" };
+  const commands: string[] = [];
+  await page.route("**/api/setup", async (route) => {
+    const req = route.request();
+    if (req.method() === "POST") {
+      const input = req.postDataJSON();
+      commands.push(input.action);
+      if (input.action === "gateway") expect(input.gateway).toEqual(fixture);
+      if (input.action === "planner") expect(input.planner).toEqual({ engine: "custom", model });
+    }
+    const state = await (await page.request.get("/api/setup")).json();
+    if (commands.length) {
+      state.capabilities.gateway = fixture;
+      state.connections.custom = { status: "ready", catalog: [model], source: "session" };
+      if (commands.includes("enable")) state.capabilities.custom = [model];
+      if (commands.includes("planner")) state.capabilities.planner = { engine: "custom", model };
+    }
+    await route.fulfill({ json: state });
+  });
+  await page.setViewportSize({ width: 375, height: 810 });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const panel = page.locator(".gateway");
+  await panel.getByLabel("Provider name").fill(fixture.name);
+  await panel.getByLabel("API base URL").fill(fixture.base);
+  await panel.getByLabel("Session API key").fill("not-a-real-test-key");
+  await panel.getByRole("button", { name: "Connect", exact: true }).click();
+  await panel.getByLabel("Discovered models").selectOption(model);
+  await panel.getByRole("button", { name: "Enable", exact: true }).click();
+  await expect(panel.getByText(model, { exact: true })).toBeVisible();
+  await page.getByLabel("Default AI planner").selectOption("custom/" + model);
+  await expect(page.getByLabel("Default AI planner")).toHaveValue("custom/" + model);
+  await expect(panel.locator("input[type=password]")).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375);
+  await page.screenshot({
+    path: test.info().outputPath("gateway.png"),
+    fullPage: true,
+    animations: "disabled",
+  });
+});

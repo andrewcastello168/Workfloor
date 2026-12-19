@@ -604,13 +604,20 @@ if(process.argv[2]==="debug")console.log(JSON.stringify({models:[{slug:"listed",
   assert.equal(config.capabilities.planner, undefined);
 });
 
-test("one card can approve four runtimes, with identical worker names isolated between projects", async (t) => {
+test("one card can approve five runtimes, with identical worker names isolated between projects", async (t) => {
   const db = await database(t);
   await db.migrate.latest();
   const [second] = await db("projects").insert({ name: "Another team" }).returning("*");
-  const capabilities = { cli: ["a"], api: ["b"], claude: ["c"], anthropic: ["d"], roots: ["default"] };
+  const capabilities = {
+    cli: ["a"],
+    api: ["b"],
+    claude: ["c"],
+    anthropic: ["d"],
+    custom: ["org/model:stable"],
+    roots: ["default"],
+  };
   await db("runners").update({ heartbeat: db.fn.now(), capabilities });
-  const team = (["cli", "api", "claude", "anthropic"] as const).map((engine, i) => ({
+  const team = (["cli", "api", "claude", "anthropic", "custom"] as const).map((engine, i) => ({
     engine,
     model: capabilities[engine][0],
     displayName: "Specialist " + i,
@@ -653,4 +660,33 @@ test("worker check permissions are enforced for manual requests", async (t) => {
   await assert.rejects(enqueue(db, { runner: "Nova", kind: "tests" }), WorkflowConflict);
   assert.equal(await db("runs").first(), undefined);
   assert.ok(await enqueue(db, { runner: "Nova", kind: "overview" }));
+});
+test("custom API credentials stay in memory and cannot reroute an approved model", async (t) => {
+  const db = await database(t);
+  await db.migrate.latest();
+  const { settings } = await import("../apps/runner/src/connections.js");
+  const { configuration } = await import("../apps/runner/src/providers.js");
+  const env = { WORKFLOOR_CLAUDE_BIN: "/bin/false", WORKFLOOR_CODEX_BIN: "/bin/false" };
+  const config = configuration(process.cwd(), env);
+  const id = "vendor/model:fast";
+  const update = await settings(db, config, env, async () => [id]);
+  const key = "fixture-only-secret";
+  const gateway = { name: "Example", base: "https://gateway.example/v1" };
+  const connected = await update({ action: "gateway", gateway, key });
+  assert.ok(!JSON.stringify(connected).includes(key));
+  assert.deepEqual(connected.capabilities.custom, []);
+  await assert.rejects(update({ action: "enable", engine: "custom", model: "missing" }));
+  await update({ action: "enable", engine: "custom", model: id });
+  await update({ action: "planner", planner: { engine: "custom", model: id } });
+  assert.equal(config.capabilities.planner?.model, id);
+  assert.ok(!JSON.stringify(await db("preferences")).includes(key));
+  await update({ action: "forget", engine: "custom" });
+  assert.equal(config.gateway, undefined);
+  assert.equal(config.capabilities.planner, undefined);
+  await assert.rejects(
+    update({ action: "gateway", gateway: { ...gateway, base: "https://other.example/v1" }, key }),
+  );
+  const restart = await settings(db, configuration(process.cwd(), env), env, async () => [id]);
+  assert.equal((await restart()).capabilities.planner, undefined);
+  assert.equal((await restart({ action: "gateway", gateway, key })).capabilities.planner?.model, id);
 });

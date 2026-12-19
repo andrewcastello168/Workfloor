@@ -58,7 +58,13 @@ export function Chat({
         <Sparkles size={18} className="text-primary" />
         <h2>Planner</h2>
         <small className="ml-auto truncate">
-          {planner ? engines[planner.engine] + " · " + planner.model : "Local checks"}
+          {planner
+            ? (planner.engine === "custom"
+                ? (capabilities.gateway?.name ?? "Custom API")
+                : engines[planner.engine]) +
+              " · " +
+              planner.model
+            : "Local checks"}
         </small>
       </div>
       {!last && (
@@ -170,7 +176,11 @@ export function Chat({
         {planner ? (
           <small>
             Sending shares recent chat, team and run summaries with the provider.{" "}
-            {planner.engine === "cli" && "Codex may read workspace files. "}Charges may apply.
+            {planner.engine === "cli" && "Codex may read workspace files. "}
+            {planner.engine === "custom" &&
+              capabilities.gateway &&
+              "Destination · " + capabilities.gateway.base + ". "}
+            Charges may apply.
           </small>
         ) : (
           <div className="mt-3 grid gap-2">
