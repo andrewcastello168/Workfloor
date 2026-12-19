@@ -1,6 +1,6 @@
 # WORKFLOOR
 
-WORKFLOOR is a local, single-user workspace for coordinating checks and optional AI prompts across four customizable workers. Pick a desk in the pixel office, create a run and inspect each result as the workers hand off the next step. The default setup runs real local checks without provider credentials.
+WORKFLOOR is a local, single-user workspace for coordinating checks and optional AI prompts across customizable project teams. Pick a desk in the pixel office, create a run and inspect each result as the workers hand off the next step. The default setup runs real local checks without provider credentials.
 
 ![Interactive office with four workers and completed local runs](docs/screenshots/office.png)
 
@@ -32,7 +32,7 @@ Compose runs PostgreSQL 17 on loopback port 5432 using a named volume and develo
 
 Each run has one to eight ordered steps. Pause a queued run immediately or request a pause after the running step when more steps remain. Resume, undo a pending pause, or cancel the run. Cancellation is cooperative and cannot recall an external request already sent. Rejection, cancellation and failure stop downstream steps. The inspector retains intervention history.
 
-Desks, worker profiles and pending reviews span projects. Runs and usage are scoped to the selected project. Use the office controls to zoom, pan, expand or switch lighting. **Settings** controls animation. Lighting, motion and the selected project persist in the browser.
+Open **Workers → Manage team** to add a new local specialist, assign an existing profile or remove an idle member. Projects start with four assigned workers. Membership, pending reviews, runs and usage are scoped to a project. Profiles, execution settings and desk availability are shared across assignments. The runner discovers membership changes automatically. Each project supports 1–32 members. Unfinished responsibilities block removal. Historical results stay attached to the original worker. Use the office controls to zoom, pan, expand or switch lighting. **Settings** controls animation. Lighting, motion and the selected project persist in the browser.
 
 ## Execution and trust
 
@@ -87,6 +87,7 @@ The paths below use the web proxy. For a direct local NestJS client, omit `/api`
 | --- | --- | --- |
 | GET | `/api/health`, `/api/floor` | Readiness and office snapshot |
 | WebSocket | `/api/events` | Live snapshots |
+| POST | `/api/projects/:id/team` | Create a worker or add or remove an existing assignment |
 | GET, PATCH | `/api/workers/:name` | Read or replace a profile using its stable desk ID |
 | POST, PATCH | `/api/projects`, `/api/projects/:id` | Create, edit, archive or restore a project |
 | GET | `/api/projects/:id/runs` | Filter by `search` or `status`. Zero-based `page` returns 50 rows plus one lookahead row when available |

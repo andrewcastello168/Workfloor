@@ -183,3 +183,23 @@ test("create a project, review a two-worker handoff, inspect usage, reject a rer
   await button("Archive " + name).click();
   await expect(button("Projects")).not.toContainText(name);
 });
+
+test("add a project worker, execute a check and retire the membership", async ({ page }) => {
+  await office(page);
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const name = "Ivy" + randomUUID().slice(0, 5);
+  await button("Workers").click();
+  await button("Manage team").click();
+  await page.getByLabel("Name", { exact: true }).fill(name);
+  await page.getByLabel("Role", { exact: true }).fill("Release engineer");
+  await button("Create worker").click();
+  await page.getByRole("button", { name: new RegExp(name) }).click();
+  await button("New run for " + name).click();
+  await button("Start run").click();
+  await expect(page.getByRole("dialog").locator("pre")).toContainText("source file");
+  await button("Close").click();
+  await button("Manage team").click();
+  await button("Remove " + name).click();
+  await button("Confirm removal").click();
+  await expect(page.getByText(name, { exact: true })).toHaveCount(0);
+});

@@ -23,7 +23,7 @@ import {
 } from "@workfloor/shared";
 import { Office, Avatar } from "@/components/office";
 import { RunList, WorkerList, UsageView } from "@/components/lists";
-import { WorkerPanel, Projects } from "@/components/manage";
+import { WorkerPanel, Projects, Team } from "@/components/manage";
 import { Composer, Inspector } from "@/components/runs";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle, DialogDescription, DialogClose } from "@/components/ui/dialog";
@@ -35,7 +35,7 @@ type Panel =
   | { type: "create"; runner: Runner; copy?: RunDetail }
   | { type: "worker"; worker: Worker }
   | { type: "run"; id: string }
-  | { type: "settings" | "projects" };
+  | { type: "settings" | "projects" | "team" };
 
 export default function Home() {
   const { floor, connection } = useFloor();
@@ -62,6 +62,8 @@ export default function Home() {
     (selected?.id === projectId && !floor.projects.some((p) => p.id === projectId)
       ? selected
       : floor.projects.find((p) => p.id === defaultProject));
+  const members = project?.team.flatMap((id) => floor.workers.filter((w) => w.name === id)) ?? [];
+  const scoped = { ...floor, workers: members, runs: floor.runs.filter((r) => r.projectId === project?.id) };
   function choose(project: Project) {
     setSelected(project);
     setProjectId(project.id);
@@ -75,9 +77,11 @@ export default function Home() {
     setPanel({ type: "worker", worker });
   }
   function create(
-    runner: Runner = floor.workers.find(
+    runner: Runner = members.find(
       (w) => floor.online.includes(w.name) && !floor.active.some((t) => t.runner === w.name),
-    )?.name ?? "Nova",
+    )?.name ??
+      members[0]?.name ??
+      "Nova",
   ) {
     setPanel({ type: "create", runner });
   }
@@ -87,7 +91,7 @@ export default function Home() {
     setPanel({ type: "create", runner: run.runner, copy: run });
   }
   const office = view === "Office";
-  const reviews = floor.runs.filter((r) => r.status === "review");
+  const reviews = scoped.runs.filter((r) => r.status === "review");
   return (
     <>
       <header className="top">
@@ -159,7 +163,7 @@ export default function Home() {
             <strong>Review →</strong>
           </button>
         )}
-        {office && <Office floor={floor} select={select} animate={animate} />}
+        {office && <Office floor={scoped} select={select} animate={animate} />}
         {project ? (
           <div className={office ? "cards" : ""}>
             {(office || view === "Runs") && (
@@ -174,7 +178,8 @@ export default function Home() {
             )}
             {(office || view === "Workers") && (
               <WorkerList
-                floor={floor}
+                floor={scoped}
+                manage={() => setPanel({ type: "team" })}
                 select={select}
                 more={office ? () => (location.hash = "Workers") : undefined}
               />
@@ -202,17 +207,20 @@ export default function Home() {
                 : ""
           }
         >
+          {panel?.type === "team" && project && (
+            <Team project={project} floor={floor} close={() => setPanel(undefined)} />
+          )}
           {panel?.type === "projects" && project && (
             <Projects current={project} floor={floor} choose={choose} />
           )}
           {panel?.type === "create" && project && (
-            <Composer floor={floor} project={project} runner={panel.runner} copy={panel.copy} show={show} />
+            <Composer floor={scoped} project={project} runner={panel.runner} copy={panel.copy} show={show} />
           )}
           {panel?.type === "run" && <Inspector key={panel.id} id={panel.id} floor={floor} rerun={copy} />}
           {panel?.type === "worker" && (
             <WorkerPanel
               worker={floor.workers.find((w) => w.name === panel.worker.name) ?? panel.worker}
-              floor={floor}
+              floor={scoped}
               start={create}
               show={show}
               close={() => setPanel(undefined)}
