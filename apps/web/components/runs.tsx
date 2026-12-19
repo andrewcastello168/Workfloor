@@ -249,7 +249,7 @@ export function Inspector({
     if (!run) return;
     void submit(async () => {
       try {
-        await api("runs/" + id + "/interventions", { action, note, step: run.step });
+        await api("runs/" + id + "/interventions", { action, note, step: run.step, version: run.version });
         setNote("");
       } finally {
         setRevision((r) => r + 1);
@@ -269,7 +269,7 @@ export function Inspector({
           <div className="flex items-center justify-between">
             <Badge status={run.status} />
             <span className="text-sm text-muted-foreground">
-              {run.completed} of {run.total} completed
+              Plan v{run.version} · {run.completed} of {run.total} completed
             </span>
           </div>
           <div className="divide-y rounded-xl border">
@@ -370,7 +370,7 @@ export function Inspector({
           )}
           {isFinished(run.status) ? (
             <Button
-              disabled={project?.archived || run.steps.some((s) => s.files?.length)}
+              disabled={project?.archived || run.steps.some((s) => s.files?.length || s.retired)}
               onClick={() => rerun(run)}
             >
               <RotateCcw />

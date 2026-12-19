@@ -129,7 +129,8 @@ export async function intervene(db: Knex, id: string, decision: Intervention) {
     const run: Run | undefined = await tx("runs").where({ id }).forUpdate().first();
     const { step, action, note } = decision;
     const conflict = new WorkflowConflict("Run changed. Review its current step before acting.");
-    if (!run || isFinished(run.status) || step !== run.step) throw conflict;
+    if (!run || isFinished(run.status) || step !== run.step || (decision.version ?? 1) !== run.version)
+      throw conflict;
     const task = await tx("tasks").where({ runId: id, step }).first();
     switch (action) {
       case "approve":
@@ -157,7 +158,7 @@ export async function intervene(db: Knex, id: string, decision: Intervention) {
           await reconcile(tx, run, false);
         else throw conflict;
     }
-    await tx("interventions").insert({ runId: id, step, action, note });
+    await tx("interventions").insert({ runId: id, step, action, note, version: run.version });
   });
 }
 

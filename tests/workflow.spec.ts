@@ -229,3 +229,35 @@ test("refine in chat before approving one runnable proposal", async ({ page }) =
   await page.getByRole("button", { name: "Approve & start" }).click();
   await expect(page.getByRole("dialog").locator("pre")).toContainText("##");
 });
+
+test("approve a chat revision for a waiting run without starting over", async ({ page, request }) => {
+  test.skip(!process.env.WF_TEST_PLANNER, "Requires isolated test planner");
+  const run = await (
+    await request.post("/api/runs", {
+      data: {
+        title: "Revision check",
+        projectId: defaultProject,
+        steps: [{ kind: "overview", runner: "Nova", review: true }],
+      },
+    })
+  ).json();
+  try {
+    await office(page);
+    await page.getByRole("combobox", { name: "Conversation scope" }).selectOption(run.id);
+    const prompt = page.getByRole("textbox", { name: "Message planner" });
+    await prompt.fill("Transfer to Atlas");
+    await prompt.press("Enter");
+    await expect(page.locator(".plan")).toContainText("Transfer queued work");
+    expect((await (await request.get("/api/runs/" + run.id)).json()).version).toBe(1);
+    await page.getByRole("button", { name: "Approve revision" }).click();
+    await expect(page.getByRole("dialog")).toContainText("Plan v2");
+    await page.getByRole("button", { name: "Approve step" }).click();
+    await expect(page.getByRole("dialog").locator("pre")).toContainText("##");
+  } finally {
+    const current = await (await request.get("/api/runs/" + run.id)).json();
+    if (current.status === "review")
+      await request.post("/api/runs/" + run.id + "/interventions", {
+        data: { action: "reject", step: 1, version: current.version },
+      });
+  }
+});

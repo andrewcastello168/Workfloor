@@ -10,6 +10,7 @@ import {
 } from "@workfloor/shared";
 import { createRun, WorkflowConflict } from "./workflows";
 import { addProfile } from "./teams";
+import { revise } from "./revisions";
 import { expired } from "./queue";
 
 export async function resolveTeam(tx: Knex, project: Project, team: Proposal["team"]) {
@@ -43,10 +44,18 @@ export async function decide(db: Knex, projectId: string, decision: Decision) {
       .forUpdate()
       .first();
     const turn = await tx("turns").where({ projectId }).orderBy("id", "desc").forUpdate().first();
-    if (!project || !turn?.proposal || turn.id !== decision.id || turn.decision || turn.status !== "answered")
+    if (
+      !project ||
+      (!turn?.proposal && !turn?.revision) ||
+      turn.id !== decision.id ||
+      turn.decision ||
+      turn.status !== "answered"
+    )
       throw new WorkflowConflict("This proposal has changed or is no longer pending.");
     let runId: string | null = null;
-    if (decision.decision === "approve") {
+    if (decision.decision === "approve" && turn.revision) {
+      runId = await revise(tx, project, turn);
+    } else if (decision.decision === "approve") {
       const proposal = proposalSchema.parse(turn.proposal);
       const { targets, profiles } = await resolveTeam(tx, project, proposal.team);
       const steps = proposal.steps.map(({ worker, ...step }) => ({ ...step, runner: targets.get(worker) }));
