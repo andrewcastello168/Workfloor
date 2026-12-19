@@ -11,6 +11,7 @@ import {
   type Intervention,
   type RunStatus,
   type Worker,
+  type WorkerInput,
   type TaskDetail,
   type Project,
 } from "@workfloor/shared";
@@ -40,7 +41,7 @@ export async function details(db: Knex, id: string) {
   );
 }
 
-export async function createRun(db: Knex, input: RunInput) {
+export async function createRun(db: Knex, input: RunInput, profiles = new Map<string, WorkerInput>()) {
   return db.transaction(async (tx) => {
     const project: Project | undefined = await tx("projects")
       .where({ id: input.projectId })
@@ -52,12 +53,13 @@ export async function createRun(db: Knex, input: RunInput) {
       const worker = workers.find((w) => w.name === s.runner);
       if (!worker || !project.team.includes(s.runner))
         throw new WorkflowConflict("Choose a member of the project team.");
+      const execution = profiles.get(worker.name) ?? worker;
       const ai = s.kind === "prompt";
       if (
         ai &&
-        (worker.engine === "local" ||
-          !worker.model ||
-          !worker.capabilities[worker.engine].includes(worker.model))
+        (execution.engine === "local" ||
+          !execution.model ||
+          (!profiles.has(worker.name) && !worker.capabilities[execution.engine].includes(execution.model)))
       )
         throw new WorkflowConflict("Configure this worker with a supported CLI or API model first.");
       return {
@@ -65,9 +67,9 @@ export async function createRun(db: Knex, input: RunInput) {
         step: index + 1,
         title: input.steps.length === 1 ? input.title : actions[s.kind],
         review: ai || s.review,
-        engine: ai ? worker.engine : "local",
-        model: ai ? worker.model : null,
-        instructions: ai ? [worker.role, worker.instructions].filter(Boolean).join("\n") : "",
+        engine: ai ? execution.engine : "local",
+        model: ai ? execution.model : null,
+        instructions: ai ? [execution.role, execution.instructions].filter(Boolean).join("\n") : "",
       };
     });
     const [run] = await tx("runs")

@@ -58,7 +58,7 @@ export async function nextMessage(db: Knex, planner: Planner) {
       .where({ projectId: project.id, status: "answered" })
       .where("id", "<", turn.id)
       .orderBy("id", "desc")
-      .select("message", "reply")
+      .select("message", "reply", "proposal", "decision")
       .limit(8);
     const team = await tx("runners")
       .whereIn("name", project.team)

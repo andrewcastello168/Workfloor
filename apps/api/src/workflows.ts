@@ -24,6 +24,7 @@ import {
   changeTeam,
   conversation,
   sendMessage,
+  decide,
   details,
   enqueue,
   intervene,
@@ -41,6 +42,7 @@ import {
   type Runner,
   teamChange,
   messageInput,
+  decisionInput,
 } from "@workfloor/shared";
 
 @Injectable()
@@ -174,6 +176,10 @@ export class Workflows {
     return project;
   }
 
+  @Post("projects/:id/decision")
+  approve(@Param("id", ParseUUIDPipe) id: string, @Body() body: unknown) {
+    return unique(decide(this.db, id, parse(decisionInput, body)));
+  }
   @Get("projects/:id/chat")
   chat(@Param("id", ParseUUIDPipe) id: string) {
     return conversation(this.db, id);

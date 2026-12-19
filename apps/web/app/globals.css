@@ -278,3 +278,8 @@ textarea {display:block; border:1px solid #dcdee7; border-radius:9px; margin-top
 .write:focus-within{border-color:#9174fa;box-shadow:0 0 0 3px #7857fa16}
 .write textarea{min-height:35px;max-height:180px;margin:0;resize:vertical;font-size:15px;border:none;outline:none;padding:6px}
 @media(max-width:760px){.conversation{padding:14px}.conversation small{font-size:11px}}
+
+.plan {background:#f8f7ff;border:1px solid #dad4fc;border-radius:14px;padding:17px;gap:12px;overflow-wrap:anywhere}
+.plan li small{display:block;margin-top:3px}
+.plan .actions button{padding-inline:12px}
+.thread button{white-space:normal;height:auto;min-height:36px;overflow-wrap:anywhere}

@@ -8,6 +8,7 @@ export * from "./workflows";
 export * from "./queue";
 export * from "./teams";
 export * from "./chat";
+export * from "./proposals";
 
 export const repoRoot = path.resolve(__dirname, "../../..");
 const envPath = path.join(repoRoot, ".env");
