@@ -1,10 +1,14 @@
 # WORKFLOOR
 
-Workfloor runs checks on a local TypeScript workspace. Pick a desk in the pixel office or use **New task**, choose a check and assign it to Nova, Atlas, Pixel or Sage. Open the task to read its output, cancel queued work or rerun a finished check.
+WORKFLOOR is a local, single-user workspace for coordinating checks and optional AI prompts across four customizable workers. Pick a desk in the pixel office, create a run and inspect each result as the workers hand off the next step. The default setup runs real local checks without provider credentials.
 
-## Local development
+![Interactive office with four workers and completed local runs](docs/screenshots/office.png)
 
-Use Node.js 24, pnpm 11.25.0 (pinned in `package.json`), Git and Docker with Compose v2. Run these commands from the repository root. If you use nvm and Corepack, run `nvm use` and `corepack enable` first.
+[Office at night](docs/screenshots/night.png) · [Step approval and review notes](docs/screenshots/review.png)
+
+## Start locally
+
+Use Node.js 24, pnpm 11.25.0, Git and Docker with Compose v2. The repository pins Node in `.nvmrc` and pnpm in `package.json`. With nvm and Corepack installed, use `nvm use` and `corepack enable` first.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -15,61 +19,99 @@ pnpm db:seed
 pnpm dev
 ```
 
-Open **http://127.0.0.1:3000**. The optional seed queues six real checks only when the task table is empty. The first run can take a few seconds while TypeScript checks each package. The connection indicator reflects the WebSocket. Each desk reports the availability of its runner.
+Open **http://127.0.0.1:3000**. The optional seed queues six checks only when the task table is empty. Wait for **Connected** and four online desks. To check web, API and database connectivity together, run `curl -fsS http://127.0.0.1:3000/api/health`.
 
-Docker Compose runs PostgreSQL 17 on loopback port 5432 with a named data volume. `pnpm db:up` waits for its health check. If you already have PostgreSQL, set `DATABASE_URL` in the root `.env` and skip `db:up`. Use a dedicated development database with permission to create tables. The Compose credentials are local development defaults.
+Compose runs PostgreSQL 17 on loopback port 5432 using a named volume and development credentials. `pnpm db:up` waits for its health check. To use an existing PostgreSQL server, point `DATABASE_URL` in the root `.env` at a dedicated development database with table creation privileges and skip `db:up`. Press Ctrl+C to stop Turbo. `pnpm db:down` stops Compose and retains the data.
 
-Stop Turbo with Ctrl+C. Run `pnpm db:down` to stop Compose and retain its data. Use `pnpm db:rollback` only to undo the latest migration batch. Rolling back the initial migration deletes the task and runner tables.
+### Try a handoff
 
-## Services
+1. Select **Workfloor → New project**. Pick a runner workspace. The project groups run history and usage. Projects with the same workspace share files.
+2. Open a desk and select **New run**. Start with **Analyze project structure**. Add a second step, choose another worker and **Review Git changes**, then check **Require approval before this step**.
+3. Start the run. Expand the first result, enter a review note and approve or reject the second step. **Runs** supports search, status filters and pagination. **Run again** opens an editable copy using current worker settings.
+4. Check **Usage** for execution time, counts and available token totals by worker, engine and model. Archive finished projects from the project picker and restore them there later. The default project stays available.
 
-Turborepo builds the shared packages and starts the web, API and runner processes with file watching. To run just one service after `pnpm db:migrate`, use its command below in a separate terminal.
+Each run has one to eight ordered steps. Pause a queued run immediately or request a pause after the running step when more steps remain. Resume, undo a pending pause, or cancel the run. Cancellation is cooperative and cannot recall an external request already sent. Rejection, cancellation and failure stop downstream steps. The inspector retains intervention history.
 
-| Package | Command | Role |
+Desks, worker profiles and pending reviews span projects. Runs and usage are scoped to the selected project. Use the office controls to zoom, pan, expand or switch lighting. **Settings** controls animation. Lighting, motion and the selected project persist in the browser.
+
+## Execution and trust
+
+Keep this app on loopback and use trusted checkouts only. It has no user authentication or tenant isolation. A project is an organizational boundary. The runner can execute repository tests with the permissions of its OS user. Prompts, instructions, review notes and outputs are persisted in PostgreSQL. Keep credentials out of these inputs, repository files and command output.
+
+### Local checks
+
+The runner has six fixed actions for TypeScript checks, unit tests, dependency reports, source counts, TODO scans and Git status. No browser-supplied shell commands are accepted. Type checking, tests and dependency reports expect the WORKFLOOR monorepo layout with dependencies installed and shared packages built. Commands have a two-minute timeout each. Stored output is limited to 32,768 characters per step.
+
+The reserved `default` alias maps to the checkout or `WORKFLOOR_ROOT`. Add other existing, trusted absolute directories with `WORKFLOOR_WORKSPACES` as shown in [.env.example](.env.example). Restart the runner after changes. The browser selects aliases at project creation and cannot provide filesystem paths.
+
+### Optional CLI and API models
+
+Configure either or both providers on the runner. Start with the commented settings in [.env.example](.env.example) and replace example models with identifiers your account supports. The model lists are operator-defined allowlists. They do not check entitlement or availability with a provider.
+
+| Engine | Runner setup | Data sent on approval |
 | --- | --- | --- |
-| `apps/web` | `pnpm --filter @workfloor/web dev` | Next.js, Tailwind CSS, shadcn/ui components and the PixiJS office |
-| `apps/api` | `pnpm --filter @workfloor/api dev` | NestJS HTTP API and native WebSocket gateway on port 4000 |
-| `apps/runner` | `pnpm --filter @workfloor/runner dev` | Local Node.js process that claims work from PostgreSQL |
-| `packages/database` | `pnpm db:migrate` | Knex migrations, connection and queue operations |
-| `packages/shared` | `pnpm --filter @workfloor/shared build` | TypeScript contracts, task catalog and Zod validation |
+| Codex CLI | Install Codex, authenticate separately with `codex login`, set `WORKFLOOR_CODEX_BIN` to the absolute executable path and set `WORKFLOOR_CLI_MODELS` to a comma-separated list. | The runner pipes the prompt to `codex exec` in ephemeral, read-only mode. Codex may read workspace files and send context to its provider. |
+| OpenAI API | Supply `OPENAI_API_KEY` through the runner process environment or a secret manager. Set `WORKFLOOR_API_MODELS` to a comma-separated list. Allow HTTPS access to `api.openai.com`. | The Responses API receives the role, instructions, prompt, optional preceding output and reviewer guidance. The request sets `store: false` and a 4,096 output-token cap. |
 
-The API and runner read the same database URL. Set `API_PORT` in the root `.env` to change the API port and restart Next.js and the API. Rebuild for production after a port change. The web server forwards `/api/*` to NestJS. Run `curl -fsS http://127.0.0.1:3000/api/health` to check the connection through to the database.
+Use **Workers → Customize worker** to edit the name, role, avatar and instructions. Select an engine and model, save, then choose **AI prompt** in a new run. Local checks still run locally. Each prompt snapshots its engine, model and instructions and always requires explicit approval. Inspect previous output before opting to share it. Treat all file content and previous results as untrusted. Approved prompts can incur charges.
 
-The runner accepts six fixed operations on a trusted checkout. It checks types, runs unit tests, lists dependencies, counts source files, scans comment lines for TODOs or reports Git status. Titles are display text. The runner launches child processes with fixed arguments, a two-minute timeout per command and a 32,768-character limit on stored output. To target another Workfloor checkout, set `WORKFLOOR_ROOT` to its absolute path after installing and building that checkout. Local tests execute repository code with the runner user's permissions. Keep this single-user development app on loopback.
+The runner checks the configured model and approval again at execution. Tokens come from provider-reported usage when available. Missing counts display as a dash. WORKFLOOR does not estimate cost. If a runner loses its lease during an AI request, check provider history before retrying manually.
 
-Each desk handles one job at a time in queue order. A PostgreSQL row lock and a 15-second lease coordinate competing processes. Work stays queued while the runner is offline. A replacement runner retries interrupted checks when the lease expires. The API writes task state to PostgreSQL and sends changed snapshots over WebSocket. A reconnect receives the current snapshot.
+## Services and data
 
-## API
+Turborepo starts the three services with file watching and builds their shared dependencies. To start them individually after migration, use a separate terminal for each service.
 
-Use the paths below through the web server. When calling NestJS directly, omit the `/api` prefix.
-
-| Method | Path | Result |
+| Package | Command | Responsibility |
 | --- | --- | --- |
-| GET | `/api/health` | Database readiness |
-| GET | `/api/floor` | Online desks, active jobs, queue count and the latest 100 tasks |
-| POST | `/api/tasks` | Create a task from a JSON body |
-| GET | `/api/tasks/:id` | Task details including output |
-| POST | `/api/tasks/:id/cancel` | Cancel a queued task |
-| WebSocket | `/api/events` | Live floor snapshots |
+| `apps/web` | `pnpm --filter @workfloor/web dev` | Next.js, Tailwind CSS, shadcn/ui and a PixiJS office |
+| `apps/api` | `pnpm --filter @workfloor/api dev` | NestJS HTTP and native WebSocket gateway on port 4000 |
+| `apps/runner` | `pnpm --filter @workfloor/runner dev` | Independent Node process that claims and executes steps |
+| `packages/database` | `pnpm db:migrate` | Knex migrations, PostgreSQL queue and workflow transitions |
+| `packages/shared` | `pnpm --filter @workfloor/shared build` | TypeScript contracts, action catalog and Zod schemas |
+
+Next.js forwards `/api/*` to NestJS. Set `API_PORT` in the root `.env` to change the API port. Restart the API and Next.js and rebuild for production after a port change. The API and runner must use the same database.
+
+Each desk processes one step at a time. Independent runs can progress concurrently on different desks. PostgreSQL row locks, a 15-second lease and ownership checks protect claims and reject late results. Work waits in the queue while a desk is offline. A replacement runner retries interrupted local checks and fails ambiguous AI requests to avoid automatic duplicate spending. The WebSocket sends changed snapshots and supplies the latest state on reconnect. The UI polls when disconnected.
+
+### Upgrade an existing checkout
+
+Back up the database and stop old services first. Run `pnpm install --frozen-lockfile` and `pnpm db:migrate` before restarting. Migration `002_workflows` creates projects, runs, worker settings and interventions. It maps each existing task to a one-step run in the default project, keeping its ID and output. Reseeding is unnecessary.
+
+`pnpm db:rollback` undoes the latest Knex batch. It can remove all tables on a fresh installation. Reverting the workflow migration discards workflow metadata and is blocked while prompt tasks exist. Prefer restoring a backup for a full downgrade.
+
+## API reference
+
+The paths below use the web proxy. For a direct local NestJS client, omit `/api`. See [shared schemas](packages/shared/src/index.ts) for exact request shapes and allowed values.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/api/health`, `/api/floor` | Readiness and office snapshot |
+| WebSocket | `/api/events` | Live snapshots |
+| GET, PATCH | `/api/workers/:name` | Read or replace a profile using its stable desk ID |
+| POST, PATCH | `/api/projects`, `/api/projects/:id` | Create, edit, archive or restore a project |
+| GET | `/api/projects/:id/runs` | Filter by `search` or `status`. Zero-based `page` returns 50 rows plus one lookahead row when available |
+| GET | `/api/projects/:id/usage` | Executed step counts, durations and reported tokens |
+| POST, GET | `/api/runs`, `/api/runs/:id` | Create a run or inspect its steps, outputs and events |
+| POST | `/api/runs/:id/interventions` | Supply the current one-based step, action and optional note |
+| POST, GET, POST | `/api/tasks`, `/api/tasks/:id`, `/api/tasks/:id/cancel` | Standalone local check compatibility |
 
 ```sh
-curl -fsS http://127.0.0.1:3000/api/tasks \
+curl -fsS http://127.0.0.1:3000/api/runs \
   -H 'Content-Type: application/json' \
-  -d '{"kind":"overview","runner":"Pixel","title":"Count project files"}'
+  -d '{"projectId":"00000000-0000-4000-8000-000000000001","title":"Workspace audit","steps":[{"runner":"Nova","kind":"overview"},{"runner":"Sage","kind":"git","review":true}]}'
 ```
-
-See [the task catalog](packages/shared/src/index.ts) for accepted kinds and runner names.
 
 ## Verification
 
 | Command | Coverage |
 | --- | --- |
-| `pnpm typecheck` | Application, package and test TypeScript |
-| `pnpm test` | Input validation, file scanning and command errors |
-| `pnpm test:integration` | Knex migration and rollback, concurrent claims, recovery and stale writes. Requires PostgreSQL and permission to create a temporary schema |
+| `pnpm lint` | ESLint with zero warnings allowed |
+| `pnpm typecheck` | Applications, packages and tests |
+| `pnpm test` | Schemas, file scans, subprocesses and provider contracts using fixtures |
+| `pnpm test:integration` | Migrations, rollback, claims, lease recovery, handoffs, approvals, usage and cancellation. Requires PostgreSQL schema creation privileges |
 | `pnpm build` | Production builds for all five packages |
-| `pnpm test:e2e` | Chromium tests against the running stack, including a real queued check, WebSocket completion, invalid input and mobile controls |
+| `pnpm test:e2e` | Chromium against the running stack, including a real queued check and live WebSocket updates |
 
-For browser tests, install Chromium once with `pnpm exec playwright install chromium` or set `CHROMIUM_PATH` to an installed Chromium executable. Leave `pnpm dev` running and run `pnpm test:e2e` in a second terminal. Set `WEB_URL` to override the default web address. Browser tests create a project overview task in the selected development database.
+Use a dedicated database for browser tests. They create runs and archived projects and temporarily change Nova's profile, restoring it in test cleanup. Start all three services. Install Chromium once with `pnpm exec playwright install chromium` or export `CHROMIUM_PATH` for an installed Chromium. In another terminal run `pnpm test:e2e`. Set `WEB_URL` to override the local web address. The tests check enabled providers at the approval gate and reject the prompts without invoking a live model.
 
-For a production smoke test, stop `pnpm dev`, run `pnpm build` and run the three service commands above with `start` in place of `dev`. Keep PostgreSQL running.
+For a production smoke test, stop `pnpm dev`, run `pnpm build` and launch the three service commands above with `start` in place of `dev`. Leave PostgreSQL running.
