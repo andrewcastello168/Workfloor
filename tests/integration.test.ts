@@ -483,3 +483,174 @@ test("a question keeps the last card actionable only after the reply is ready", 
   assert.ok((await approve()).runId);
   await assert.rejects(approve(), WorkflowConflict);
 });
+
+test("draft worker edits preserve the original, require current models and never start a run", async (t) => {
+  const db = await database(t);
+  await db.migrate.latest();
+  const { refineWorker } = await import("@workfloor/database");
+  const original = {
+    displayName: "Nova",
+    role: "Reviewer",
+    instructions: "",
+    avatar: 2,
+    engine: "cli" as const,
+    model: "fixture",
+    effort: "high" as const,
+  };
+  const capabilities = {
+    cli: ["fixture"],
+    efforts: { "cli/fixture": ["high"] },
+    api: [],
+    roots: ["default"],
+  };
+  await db("runners").update({ heartbeat: db.fn.now(), capabilities });
+  const [card] = await db("turns")
+    .insert({
+      projectId: defaultProject,
+      engine: "cli",
+      model: "fixture",
+      message: "inspect",
+      status: "answered",
+      proposal: {
+        title: "Inspect",
+        team: [original],
+        steps: [{ worker: "Nova", kind: "prompt", prompt: "Check" }],
+      },
+    })
+    .returning("*");
+  const edit = {
+    id: card.id,
+    after: card.id,
+    worker: "Nova",
+    profile: { ...original, displayName: "Avery", avatar: 4 },
+  };
+  await assert.rejects(
+    refineWorker(db, defaultProject, { ...edit, profile: { ...original, effort: "low" } }),
+    WorkflowConflict,
+  );
+  await refineWorker(db, defaultProject, edit);
+  await assert.rejects(refineWorker(db, defaultProject, edit), WorkflowConflict);
+  const approve = (id: number) => decide(db, defaultProject, { id, decision: "approve" });
+  await assert.rejects(approve(card.id), WorkflowConflict);
+  const [before, after] = (await conversation(db, defaultProject)).turns;
+  assert.equal(before.proposal!.steps[0].worker, "Nova");
+  assert.equal(after.proposal!.steps[0].worker, "Avery");
+  assert.equal(await db("runs").first(), undefined);
+  assert.equal(await db("runners").where({ displayName: "Avery" }).first(), undefined);
+  await db("runners").update({ capabilities: { ...capabilities, cli: [] } });
+  await assert.rejects(approve(after.id), WorkflowConflict);
+  await db("runners").update({ capabilities });
+  const { runId } = await approve(after.id);
+  const step = await db("tasks").where({ runId }).first();
+  assert.equal(step.identity.avatar, 4);
+  assert.equal(step.effort, "high");
+  assert.equal(step.review, true);
+  assert.equal(step.approvedAt, null);
+});
+test("runner discovery requires valid auth, restricts catalogs and keeps credentials out of preferences", async (t) => {
+  const db = await database(t);
+  await db.migrate.latest();
+  const { settings } = await import("../apps/runner/src/connections.js");
+  const { configuration } = await import("../apps/runner/src/providers.js");
+  const { mkdtemp, writeFile, rm } = await import("node:fs/promises");
+  const dir = await mkdtemp("/tmp/wf-setup-");
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const bin = dir + "/cli";
+  await writeFile(
+    bin,
+    `#!/usr/bin/env node
+if(process.argv[2]==="auth")process.exit(1);
+if(process.argv[2]==="debug")console.log(JSON.stringify({models:[{slug:"listed",visibility:"list",supported_reasoning_levels:[{effort:"high"}]}]}));
+`,
+    { mode: 0o700 },
+  );
+  const env = {
+    WORKFLOOR_CLAUDE_BIN: bin,
+    WORKFLOOR_CODEX_BIN: bin,
+    WORKFLOOR_CLI_MODELS: "listed,unlisted",
+    WORKFLOOR_CLAUDE_MODELS: "test",
+  };
+  const config = configuration(dir, env);
+  const update = await settings(db, config, env);
+  assert.deepEqual(config.capabilities.cli, ["listed"]);
+  assert.deepEqual(config.capabilities.efforts?.["cli/listed"], ["high"]);
+  assert.deepEqual(config.capabilities.claude, []);
+  await assert.rejects(update({ action: "planner", planner: { engine: "claude", model: "test" } }));
+  const secret = "private-test-value";
+  const calls = t.mock.method(globalThis, "fetch", async (url: URL, options: RequestInit) => {
+    assert.equal(String(url), "https://api.openai.com/v1/models");
+    assert.equal(new Headers(options.headers).get("Authorization"), "Bearer " + secret);
+    return Response.json({ data: [{ id: "example" }] });
+  });
+  const session = await update({ action: "connect", engine: "api", key: secret });
+  assert.ok(!JSON.stringify(session).includes(secret));
+  assert.equal(config.capabilities.api.length, 0);
+  await assert.rejects(update({ action: "enable", engine: "api", model: "unknown" }));
+  await update({ action: "enable", engine: "api", model: "example" });
+  await update({ action: "planner", planner: { engine: "api", model: "example" } });
+  assert.equal(config.capabilities.planner?.model, "example");
+  assert.ok(!JSON.stringify(await db("preferences")).includes(secret));
+  assert.equal(calls.mock.callCount(), 1);
+  await assert.rejects(update({ action: "disable", engine: "cli", model: "listed" }));
+  await assert.rejects(update({ action: "disable", engine: "api", model: "example" }));
+  await update({ action: "planner", planner: null });
+  await update({ action: "disable", engine: "api", model: "example" });
+  assert.deepEqual(config.capabilities.api, []);
+  await assert.rejects(update({ action: "planner", planner: { engine: "api", model: "example" } }));
+  await update({ action: "enable", engine: "api", model: "example" });
+  await update({ action: "planner", planner: { engine: "api", model: "example" } });
+  await update({ action: "forget", engine: "api" });
+  assert.equal(config.key, undefined);
+  assert.equal(config.capabilities.planner, undefined);
+});
+
+test("one card can approve four runtimes, with identical worker names isolated between projects", async (t) => {
+  const db = await database(t);
+  await db.migrate.latest();
+  const [second] = await db("projects").insert({ name: "Another team" }).returning("*");
+  const capabilities = { cli: ["a"], api: ["b"], claude: ["c"], anthropic: ["d"], roots: ["default"] };
+  await db("runners").update({ heartbeat: db.fn.now(), capabilities });
+  const team = (["cli", "api", "claude", "anthropic"] as const).map((engine, i) => ({
+    engine,
+    model: capabilities[engine][0],
+    displayName: "Specialist " + i,
+    avatar: i,
+    role: "Developer",
+    instructions: "Review only",
+  }));
+  const proposal = {
+    title: "Mixed runtimes",
+    team,
+    steps: team.map((w) => ({ worker: w.displayName, kind: "prompt", prompt: "Inspect", dependsOn: [] })),
+  };
+  for (const projectId of [defaultProject, second.id]) {
+    const [turn] = await db("turns")
+      .insert({ projectId, engine: "cli", model: "a", status: "answered", message: "Review", proposal })
+      .returning("*");
+    const { runId } = await decide(db, projectId, { decision: "approve", id: turn.id });
+    const tasks = await db("tasks").where({ runId }).orderBy("step");
+    assert.deepEqual(
+      tasks.map((step) => step.engine),
+      team.map((w) => w.engine),
+    );
+    assert.ok(tasks.every((s) => s.approvedAt === null && s.status === "queued" && s.review));
+  }
+  const workers = await db("runners").where({ displayName: "Specialist 0" });
+  assert.equal(workers.length, 2);
+  assert.notEqual(workers[0].name, workers[1].name);
+  await assert.rejects(
+    changeTeam(db, defaultProject, { action: "create", profile: team[0] }),
+    WorkflowConflict,
+  );
+});
+
+test("worker check permissions are enforced for manual requests", async (t) => {
+  const db = await database(t);
+  await db.migrate.latest();
+  await db("runners")
+    .where({ name: "Nova" })
+    .update({ permissions: { checks: false, edits: false } });
+  await assert.rejects(enqueue(db, { runner: "Nova", kind: "tests" }), WorkflowConflict);
+  assert.equal(await db("runs").first(), undefined);
+  assert.ok(await enqueue(db, { runner: "Nova", kind: "overview" }));
+});

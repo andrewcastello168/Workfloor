@@ -12,7 +12,13 @@ export const templates = {
 } as const;
 export const actions = { ...templates, prompt: "AI prompt" };
 export const defaultProject = "00000000-0000-4000-8000-000000000001";
-export const engines = { local: "Local checks", cli: "Codex CLI", api: "OpenAI API" };
+export const engines = {
+  local: "Local checks",
+  cli: "Codex CLI",
+  api: "OpenAI API",
+  claude: "Claude Code",
+  anthropic: "Anthropic API",
+};
 export type Engine = keyof typeof engines;
 export const finished = ["completed", "cancelled", "failed"] as const;
 export const statusLabels = {
@@ -35,17 +41,23 @@ const text = z
   .refine((value) => !value.includes("\0"));
 const title = text.min(1).max(80);
 export const runner = z.union([z.enum(runners), z.uuid()]);
-const model = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/);
+export const providers = ["cli", "api", "claude", "anthropic"] as const;
+export type Provider = (typeof providers)[number];
+export const effortSchema = z.enum(["minimal", "low", "medium", "high", "xhigh", "max", "ultra"]);
+export type Effort = z.infer<typeof effortSchema>;
+export const model = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/);
 export const workerInput = z
   .strictObject({
     displayName: text.min(1).max(18),
     role: text.min(1).max(48),
     avatar: z.number().int().min(0).max(4),
     instructions: text.max(1500),
-    engine: z.enum(["local", "cli", "api"]),
+    engine: z.enum(["local", ...providers]),
+    effort: effortSchema.nullish(),
+    permissions: z.strictObject({ checks: z.boolean(), edits: z.boolean() }).optional(),
     model: model.nullable(),
   })
-  .refine((w) => (w.engine === "local") === (w.model === null));
+  .refine((w) => (w.engine === "local") === (w.model === null) && (!w.effort || w.engine !== "local"));
 export type WorkerInput = z.infer<typeof workerInput>;
 export const teamChange = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("create"), profile: workerInput }),
@@ -58,6 +70,10 @@ export interface Capabilities {
   planner?: Planner;
   cli: string[];
   api: string[];
+  claude?: string[];
+  anthropic?: string[];
+  efforts?: Record<string, Effort[]>;
+  repositories?: string[];
   roots: string[];
 }
 export interface Worker extends Omit<WorkerInput, "instructions"> {
@@ -147,6 +163,7 @@ export const intervention = z.strictObject({
 export type Intervention = z.infer<typeof intervention>;
 
 export interface Task {
+  identity?: Pick<WorkerInput, "displayName" | "role" | "avatar"> | null;
   id: string;
   runId: string;
   step: number;
@@ -165,6 +182,7 @@ export interface Task {
   outputTokens: number | null;
 }
 export interface TaskDetail extends Task {
+  effort?: Effort | null;
   retired: boolean;
   files: string[];
   checkpoint: { base: string; commit: string; folder: string } | null;
@@ -231,7 +249,7 @@ export const messageInput = z.strictObject({
   targetId: z.uuid().optional(),
   message: text.min(1).max(6000),
   after: z.number().int().nonnegative(),
-  engine: z.enum(["cli", "api"]),
+  engine: z.enum(providers),
   model,
 });
 export type Message = z.infer<typeof messageInput>;
@@ -290,6 +308,8 @@ const plannedStep = z.strictObject({
 export const proposalSchema = z
   .strictObject({
     title,
+    objective: text.min(1).max(1000).optional(),
+    warnings: z.array(text.min(1).max(400)).max(6).optional(),
     team: z.array(workerInput).min(1).max(8),
     steps: z.array(plannedStep).min(1).max(8),
   })
@@ -363,6 +383,71 @@ export const decisionInput = z.strictObject({
 export type Decision = z.infer<typeof decisionInput>;
 export function permission(kind: keyof typeof actions, engine: Engine) {
   if (kind === "prompt")
-    return engine === "cli" ? "Read workspace and send context via Codex" : "Send prompt to OpenAI";
+    return engine === "cli"
+      ? "Read workspace and send context via Codex"
+      : "Send prompt to " + engines[engine];
   return kind === "tests" || kind === "types" ? "Execute repository checks" : "Read workspace";
+}
+
+export type Connection = {
+  status: "missing" | "signed-out" | "unavailable" | "ready" | "unconfigured";
+  catalog: string[];
+  source?: "environment" | "session" | "cli";
+  restricted?: boolean;
+};
+export type Setup = {
+  connections: Record<Provider, Connection>;
+  capabilities: Capabilities;
+};
+export const setupInput = z.discriminatedUnion("action", [
+  z.strictObject({ action: z.literal("refresh") }),
+  z.strictObject({
+    action: z.literal("connect"),
+    engine: z.enum(["api", "anthropic"]),
+    key: z
+      .string()
+      .trim()
+      .min(8)
+      .max(1024)
+      .regex(/^[!-~]+$/),
+  }),
+  z.strictObject({ action: z.literal("forget"), engine: z.enum(["api", "anthropic"]) }),
+  z.strictObject({ action: z.enum(["enable", "disable"]), engine: z.enum(providers), model }),
+  z.strictObject({
+    action: z.literal("planner"),
+    planner: z.strictObject({ engine: z.enum(providers), model }).nullable(),
+  }),
+]);
+export type SetupInput = z.infer<typeof setupInput>;
+export const refineInput = z.strictObject({
+  id: z.number().int().positive(),
+  after: z.number().int().positive(),
+  worker: text.min(1).max(18),
+  profile: workerInput,
+});
+export type Refinement = z.infer<typeof refineInput>;
+
+export function available(c: Capabilities, w: Pick<WorkerInput, "engine" | "model" | "effort">) {
+  if (w.engine === "local") return !w.effort && !w.model;
+  return (
+    !!w.model &&
+    !!c[w.engine]?.includes(w.model) &&
+    (!w.effort || !!c.efforts?.[w.engine + "/" + w.model]?.includes(w.effort))
+  );
+}
+export function allowed(w: WorkerInput, s: Pick<StepInput, "kind" | "files">) {
+  if (s.files?.length && !w.permissions?.edits) return false;
+  return !["tests", "types"].includes(s.kind) || w.permissions?.checks !== false;
+}
+export function validateTeam(plan: Proposal | Revision, c: Capabilities) {
+  for (const worker of plan.team)
+    if (!available(c, worker))
+      return "Unavailable model or reasoning setting for " + worker.displayName + ".";
+  const steps = "steps" in plan ? plan.steps : plan.changes.map((change) => change.task);
+  for (const step of steps) {
+    if (!step) continue;
+    const worker = plan.team.find((w) => w.displayName === step.worker);
+    if (!worker || !allowed(worker, step)) return "Check worker permissions for " + step.worker + ".";
+    if (step.files?.length && !c.coding) return "Checkpoint editing is disabled.";
+  }
 }

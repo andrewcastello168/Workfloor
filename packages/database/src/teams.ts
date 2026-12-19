@@ -1,17 +1,57 @@
 import { randomUUID } from "node:crypto";
 import type { Knex } from "knex";
-import { type Project, type WorkerInput, type Worker, type TeamChange } from "@workfloor/shared";
+import {
+  available,
+  runners,
+  type Project,
+  type WorkerInput,
+  type Worker,
+  type TeamChange,
+} from "@workfloor/shared";
+import { expired } from "./queue";
 import { WorkflowConflict } from "./workflows";
 
-export async function addProfile(tx: Knex, profile: WorkerInput) {
-  const { engine, model } = profile;
+// Serialize changes that affect name resolution. Runner UUIDs remain stable.
+// Only memberships within a project (and the built-in starter set) must be unique.
+export async function lockNames(tx: Knex) {
+  await tx.raw("select pg_advisory_xact_lock(hashtext(current_schema()::text), 49213)");
+}
+export async function ensureName(tx: Knex, team: string[], displayName: string) {
   if (
-    engine !== "local" &&
-    !(await tx("runners")
-      .whereRaw("capabilities -> ?::text @> ?::jsonb", [engine, JSON.stringify([model])])
-      .first())
+    await tx("runners")
+      .whereIn("name", team)
+      .whereRaw('lower("displayName") = lower(?)', [displayName])
+      .first("name")
   )
-    throw new WorkflowConflict("Select a model available on this runner.");
+    throw new WorkflowConflict("That worker name is already used on this team.");
+}
+
+export function configureProfile(db: Knex, name: string, profile: WorkerInput) {
+  return db.transaction(async (tx) => {
+    await lockNames(tx);
+    const groups: { team: string[] }[] = await tx("projects")
+      .whereRaw("? = ANY(team)", [name])
+      .select("team");
+    const peers = groups.flatMap((group) => group.team);
+    if (runners.some((r) => r === name)) peers.push(...runners);
+    await ensureName(
+      tx,
+      peers.filter((n) => n !== name),
+      profile.displayName,
+    );
+    await tx("runners").where({ name }).update(profile);
+  });
+}
+
+export async function addProfile(tx: Knex, profile: WorkerInput) {
+  if (profile.engine !== "local") {
+    const online = await tx("runners")
+      .whereRaw("heartbeat > " + expired)
+      .orderBy("heartbeat", "desc")
+      .first("capabilities");
+    if (!online || !available(online.capabilities, profile))
+      throw new WorkflowConflict("Select a model available on this runner.");
+  }
   const [worker] = await tx("runners")
     .insert({ ...profile, name: randomUUID() })
     .returning("*");
@@ -20,6 +60,7 @@ export async function addProfile(tx: Knex, profile: WorkerInput) {
 
 export async function changeTeam(db: Knex, projectId: string, change: TeamChange) {
   return db.transaction(async (tx) => {
+    await lockNames(tx);
     const project: Project | undefined = await tx("projects").where({ id: projectId }).forUpdate().first();
     if (!project || project.archived) throw new WorkflowConflict("Select an active project.");
     const team = project.team;
@@ -43,6 +84,7 @@ export async function changeTeam(db: Knex, projectId: string, change: TeamChange
           ? await addProfile(tx, change.profile)
           : await tx("runners").where({ name: change.worker }).first();
       if (!worker || team.includes(worker.name)) throw new WorkflowConflict("Select an available worker.");
+      await ensureName(tx, team, worker.displayName);
       team.push(worker.name);
     }
     await tx("projects").where({ id: projectId }).update({ team });

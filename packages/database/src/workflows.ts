@@ -2,6 +2,8 @@ import { reconcile } from "./graph";
 import type { Knex } from "knex";
 import {
   actions,
+  available,
+  allowed,
   prerequisites,
   defaultProject,
   finished,
@@ -56,16 +58,19 @@ export async function createRun(db: Knex, input: RunInput, profiles = new Map<st
       if (!worker || !project.team.includes(s.runner))
         throw new WorkflowConflict("Choose a member of the project team.");
       const execution = profiles.get(worker.name) ?? worker;
+      if (!allowed(execution, s)) throw new WorkflowConflict("This worker lacks the requested permissions.");
       const ai = s.kind === "prompt";
       if (
         ai &&
         (execution.engine === "local" ||
           !execution.model ||
-          (!profiles.has(worker.name) && !worker.capabilities[execution.engine].includes(execution.model)))
+          (!profiles.has(worker.name) && !available(worker.capabilities, execution)))
       )
         throw new WorkflowConflict("Configure this worker with a supported CLI or API model first.");
       return {
         ...s,
+        identity: { displayName: execution.displayName, role: execution.role, avatar: execution.avatar },
+        effort: ai ? (execution.effort ?? null) : null,
         dependsOn: prerequisites(s, index),
         files: s.files ?? [],
         step: index + 1,

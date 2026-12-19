@@ -1,6 +1,7 @@
 import type { Knex } from "knex";
 import {
   actions,
+  allowed,
   finished,
   revisionSchema,
   isFinished,
@@ -101,9 +102,12 @@ export async function revise(tx: Knex, project: Project, turn: Turn) {
     const { worker, ...fields } = task;
     const runner = targets.get(worker)!;
     const profile = profiles.get(runner)!;
+    if (!allowed(profile, task)) throw new WorkflowConflict("Check the assigned permissions.");
     const ai = task.kind === "prompt";
     const data = {
       ...fields,
+      identity: { displayName: profile.displayName, role: profile.role, avatar: profile.avatar },
+      effort: ai ? (profile.effort ?? null) : null,
       runner,
       files: task.files ?? [],
       title: actions[task.kind],

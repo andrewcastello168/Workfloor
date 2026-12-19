@@ -3,6 +3,7 @@ import { ChevronDown, Play, Plus, RotateCcw, Trash2 } from "lucide-react";
 import {
   actions,
   engines,
+  permission,
   isFinished,
   type Run,
   type Worker,
@@ -29,7 +30,7 @@ function hasModel(worker: Worker | undefined) {
     !!worker &&
     worker.engine !== "local" &&
     !!worker.model &&
-    worker.capabilities[worker.engine].includes(worker.model)
+    worker.capabilities[worker.engine]?.includes(worker.model)
   );
 }
 
@@ -318,11 +319,12 @@ export function Inspector({
               return (
                 <details key={step.id} open={current} className="log">
                   <summary>
-                    <Avatar size={32} index={worker?.avatar} />
+                    <Avatar size={32} index={step.identity?.avatar ?? worker?.avatar} />
                     <span className="min-w-0 flex-1">
                       <strong>{actions[step.kind]}</strong>
                       <small>
-                        {worker?.displayName} · {engines[step.engine]} {step.model}
+                        {step.identity?.displayName ?? worker?.displayName} · {engines[step.engine]}{" "}
+                        {step.model} {step.effort}
                       </small>
                     </span>
                     {!current && step.status !== "queued" && <Badge status={step.status} />}
@@ -387,10 +389,8 @@ export function Inspector({
             <>
               {run.kind === "prompt" && (
                 <p className="notice">
-                  {run.steps[run.step - 1].engine === "api"
-                    ? "Approval sends the displayed inputs and reviewer guidance to OpenAI."
-                    : "Codex may read workspace files and send context to its provider."}{" "}
-                  Provider charges may apply.
+                  {permission("prompt", run.steps[run.step - 1].engine)}. Approval shares the displayed inputs
+                  and guidance. Provider charges may apply.
                 </p>
               )}
               <label>

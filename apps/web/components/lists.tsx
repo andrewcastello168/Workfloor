@@ -264,7 +264,7 @@ export function WorkerList({
               <ChevronRight size={16} className="text-[#9da0ac]" />
             ) : (
               <span className="engine">
-                {engines[worker.engine]} {worker.model && " · " + worker.model}
+                {engines[active?.engine ?? worker.engine]} {(active ? active.model : worker.model) ?? ""}
               </span>
             )}
           </button>

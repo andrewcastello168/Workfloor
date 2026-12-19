@@ -81,3 +81,76 @@ console.log(JSON.stringify({type:"turn.completed",usage:{input_tokens:12,output_
     outputTokens: 3,
   });
 });
+
+test("Anthropic Messages accepts only the selected model and returns provider counters", async (t) => {
+  const config = configuration(process.cwd(), {
+    ANTHROPIC_API_KEY: "private-test",
+    WORKFLOOR_ANTHROPIC_MODELS: "test-model",
+  });
+  const fetch = t.mock.method(globalThis, "fetch", async (url: string, options: RequestInit) => {
+    assert.equal(url, "https://api.anthropic.com/v1/messages");
+    assert.equal(new Headers(options.headers).get("x-api-key"), "private-test");
+    assert.equal(options.redirect, "error");
+    const body = JSON.parse(String(options.body));
+    assert.equal(body.model, "test-model");
+    assert.equal(body.messages[0].role, "user");
+    return Response.json({
+      stop_reason: "end_turn",
+      content: [{ type: "text", text: "Done private-test" }],
+      usage: { input_tokens: 6, output_tokens: 1 },
+    });
+  });
+  const message = { ...job, engine: "anthropic" as const, model: "test-model" };
+  assert.equal((await promptJob({ ...message, model: "unknown" }, config, signal)).status, "failed");
+  assert.deepEqual(await promptJob(message, config, signal), {
+    status: "completed",
+    output: "Done [redacted]",
+    inputTokens: 6,
+    outputTokens: 1,
+  });
+  assert.equal(fetch.mock.callCount(), 1);
+});
+
+test("Claude Code uses a tool-free print session and receives no API key", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "wf-claude-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const bin = join(dir, "claude");
+  await writeFile(
+    bin,
+    `#!/usr/bin/env node
+const assert=require("node:assert/strict");
+const args=process.argv.slice(2);
+assert.ok(args.includes("--print") && args.includes("--strict-mcp-config") && args.includes("--no-session-persistence"));
+assert.equal(args[args.indexOf("--tools")+1],"");
+assert.equal(process.env.ANTHROPIC_API_KEY,undefined);
+assert.match(require("node:fs").readFileSync(0,"utf8"),/Explain/);
+console.log(JSON.stringify({type:"result",subtype:"success",result:"Example",usage:{input_tokens:2,output_tokens:1}}));
+`,
+    { mode: 0o700 },
+  );
+  const config = configuration(dir, { WORKFLOOR_CLAUDE_BIN: bin, WORKFLOOR_CLAUDE_MODELS: "allowed" });
+  assert.deepEqual(await promptJob({ ...job, engine: "claude" }, config, signal), {
+    status: "completed",
+    output: "Example",
+    inputTokens: 2,
+    outputTokens: 1,
+  });
+});
+
+test("reasoning requires a declared effort and reaches the Responses request", async (t) => {
+  const config = configuration(process.cwd(), { OPENAI_API_KEY: "example", WORKFLOOR_API_MODELS: "allowed" });
+  config.capabilities.efforts = { "api/allowed": ["high"] };
+  const fetch = t.mock.method(globalThis, "fetch", async (_url: string, opts: RequestInit) => {
+    assert.deepEqual(JSON.parse(String(opts.body)).reasoning, { effort: "high" });
+    return Response.json({
+      status: "completed",
+      output: [{ content: [{ type: "output_text", text: "ok" }] }],
+    });
+  });
+  assert.equal((await promptJob({ ...job, effort: "low" }, config, signal)).status, "failed");
+  assert.deepEqual(await promptJob({ ...job, effort: "high" }, config, signal), {
+    status: "completed",
+    output: "ok",
+  });
+  assert.equal(fetch.mock.callCount(), 1);
+});

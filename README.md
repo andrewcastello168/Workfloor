@@ -1,16 +1,16 @@
 # WORKFLOOR
 
-WORKFLOOR is a local, single-user workspace for coordinating checks and optional AI prompts across customizable project teams. Pick a desk in the pixel office, create a run and inspect each result as the workers hand off the next step. The default setup runs real local checks without provider credentials.
+WORKFLOOR is a local, single-user app for planning work in project conversations. Open a project, describe the goal, check the proposed team and approve when ready. The local runner also supports checks without AI credentials.
 
-![Conversation, activity log and office after six local checks](docs/screenshots/conversation.png)
+![Projects landing page with the Workfloor office](docs/screenshots/projects.png)
 
-[Proposal card](docs/screenshots/proposal.png) · [Mobile](docs/screenshots/mobile.png) · [Step review](docs/screenshots/review.png) · [Clarification](docs/screenshots/clarification.png) · [Revision](docs/screenshots/revision.png)
+[Mobile projects](docs/screenshots/mobile-projects.png) · [Connections](docs/screenshots/settings.png) · [Studio](docs/screenshots/studio.png) · [Edit a proposed worker](docs/screenshots/edit-worker.png)
 
-The conversation screenshots use a test-only CLI fixture for planner responses. The local checks ran on the repository.
+These screenshots show a disposable test project and a deterministic test-only CLI. They do not demonstrate authentication with a live account or paid inference.
 
 ## Start locally
 
-Use Node.js 24, pnpm 11.25.0, Git and Docker with Compose v2. The repository pins Node in `.nvmrc` and pnpm in `package.json`. With nvm and Corepack installed, use `nvm use` and `corepack enable` first.
+Use a trusted Linux or macOS workstation with Node.js 24, pnpm 11.25.0, Git and Docker with Compose v2. The repository pins Node in `.nvmrc` and pnpm in `package.json`. With nvm and Corepack installed, use `nvm use` and `corepack enable` first.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -25,16 +25,24 @@ Open **http://127.0.0.1:3000**. The optional seed queues six checks only when th
 
 Compose runs PostgreSQL 17 on loopback port 5432 using a named volume and development credentials. `pnpm db:up` waits for its health check. To use an existing PostgreSQL server, point `DATABASE_URL` in the root `.env` at a dedicated development database with table creation privileges and skip `db:up`. Press Ctrl+C to stop Turbo. `pnpm db:down` stops Compose and retains the data.
 
-### Try a handoff
+### From prompt to approval
 
-1. Select **Workfloor → New project**. Pick a runner workspace. The project groups run history and usage. Projects with the same workspace share files.
+1. Open **Projects** and select a project or **New project**. Pick an existing Git checkout or local folder registered by the runner. For a fresh project, register a new empty directory. Creating the project record does not create a repository, clone from the network or isolate a shared directory.
+2. In **Settings**, connect one provider, enable a compatible model and select the default AI planner. You can also draft a message first. Drafts stay in tab memory per project across navigation, disappear on reload and never send automatically.
+3. In the project's Studio, describe the goal. Answer clarifying questions, ask to change team composition or refine requirements. Open a proposed worker to edit role, avatar, instructions, runtime, model, supported reasoning effort and permissions. **Update proposal** adds a new card and invalidates the old one without contacting a provider.
+4. Review responsibilities, dependencies, warnings, scope and any file access. **Approve & start** is the execution boundary. The runner only executes ready tasks. Provider prompts require a separate step approval. No model call is made just to estimate usage.
+5. Open **Runs** inside the project for history and drill into a run for approvals, progress and results. **Workers** and **Usage** have a project filter. Return via **Open studio**. Use **Projects** to switch, edit, archive or restore.
+
+### Try a local handoff
+
+1. Select **Projects → New project**. Pick a runner workspace. The project groups run history and usage. Projects with the same workspace share files.
 2. Open a desk and select **New run**. Start with **Analyze project structure**. Add a second step, choose another worker and **Review Git changes**, then check **Require approval before this step**.
 3. Start the run. Expand the first result, enter a review note and approve or reject the second step. **Runs** supports search, status filters and pagination. **Run again** opens an editable copy using current worker settings.
-4. Check **Usage** for execution time, counts and available token totals by worker, engine and model. Archive finished projects from the project picker and restore them there later. The default project stays available.
+4. Check **Usage** for execution time, counts and available token totals by worker, engine and model. Archive finished projects from **Projects** and restore them under **Archived**. The default project stays available.
 
 A run contains one to eight steps. Manual steps default to a chain. Expand **Wait for** to change their dependencies. Migrated runs keep their original order. Plans and POST /api/runs can specify `dependsOn`, an array of earlier one-based step numbers. An empty array permits immediate execution. Steps with multiple parents wait for all of them. Failures cancel dependent work and leave independent branches running. Pause a queued run immediately or request a pause after the running step when more steps remain. Resume, undo a pending pause, or cancel the run. Cancellation is cooperative and cannot recall an external request already sent. Rejecting a gated step or cancelling a run stops outstanding work. The inspector retains intervention history.
 
-Open **Workers → Manage team** to add a new local specialist, assign an existing profile or remove an idle member. Projects start with four assigned workers. Membership, pending reviews, runs and usage are scoped to a project. Profiles, execution settings and desk availability are shared across assignments. The runner discovers membership changes automatically. Each project supports 1–32 members. Unfinished responsibilities block removal. Historical results stay attached to the original worker. Use the office controls to zoom, pan, expand or switch lighting. **Settings** controls animation. Lighting, motion and the selected project persist in the browser.
+Open **Workers → Manage team** to add a new local specialist, assign an existing profile or remove an idle member. Projects start with four assigned workers. Membership, pending reviews, runs and usage are scoped to a project. A worker deliberately assigned to multiple projects shares profile defaults and desk availability. Different projects can create independent workers with the same display name. Worker names must be unique within each team. The starter profiles are shared. Proposal edits apply to the pending assignment and leave existing profile defaults unchanged. A new name that does not identify a team member creates a new profile on approval. The runner discovers membership changes automatically. Each project supports 1–32 members. Unfinished responsibilities block removal. Historical results stay attached to the original worker. Use the office controls to zoom, pan, expand or switch lighting. **Settings** controls animation. Lighting, motion and the selected project persist in the browser.
 
 ## Execution and trust
 
@@ -48,16 +56,22 @@ The reserved `default` alias maps to the checkout or `WORKFLOOR_ROOT`. Add other
 
 ### Optional CLI and API models
 
-Configure either or both providers on the runner. Start with the commented settings in [.env.example](.env.example) and replace example models with identifiers your account supports. The model lists are operator-defined allowlists. They do not check entitlement or availability with a provider.
+Use **Settings → Connections**. On startup and **Refresh**, the runner checks CLI authentication and queries the catalogs for configured API accounts. Connect only the providers you intend to use. Model discovery makes network requests but sends no prompt. Enable only models suitable for the listed endpoint. Use the × next to a model to disable it. To disable the default planner model, switch the planner first. Models managed by runner allowlists must be changed on the runner. A catalog entry, CLI login or manually supplied model ID cannot guarantee inference access, account credit or text compatibility.
 
-| Engine | Runner setup | Data sent on approval |
+| Engine | Discovery and authentication | Execution |
 | --- | --- | --- |
-| Codex CLI | Install Codex, authenticate separately with `codex login`, set `WORKFLOOR_CODEX_BIN` to the absolute executable path and set `WORKFLOOR_CLI_MODELS` to a comma-separated list. | The runner pipes the prompt to `codex exec` in ephemeral, read-only mode. Codex may read workspace files and send context to its provider. |
-| OpenAI API | Supply `OPENAI_API_KEY` through the runner process environment or a secret manager. Set `WORKFLOOR_API_MODELS` to a comma-separated list. Allow HTTPS access to `api.openai.com`. | The Responses API receives the role, instructions, prompt, optional preceding output and reviewer guidance. The request sets `store: false` and a 4,096 output-token cap. |
+| Codex CLI (`cli`) | Trusted PATH or `WORKFLOOR_CODEX_BIN`. Run `codex login` separately. Checks `codex login status` and reads `codex debug models` where available. | Ephemeral read-only Codex process. May read the selected workspace and share context with its provider. |
+| Claude Code (`claude`) | Trusted PATH or `WORKFLOOR_CLAUDE_BIN`. Use `claude auth login`. Requires JSON auth status. Confirm model IDs manually. | Non-interactive JSON print mode, no built-in tools, empty strict MCP config, no saved session. Requires a CLI version supporting these flags. |
+| OpenAI API (`api`) | Session key or runner-only `OPENAI_API_KEY`. Lists models via `/v1/models`. | Responses API, storage disabled and 4,096 max output tokens. |
+| Anthropic API (`anthropic`) | Session key or runner-only `ANTHROPIC_API_KEY`. Lists models via `/v1/models`. | Messages API, 4,096 max output tokens. |
 
-Use **Workers → Customize worker** to edit the name, role, avatar and instructions. Select an engine and model, save, then choose **AI prompt** in a new run. Local checks still run locally. Each prompt snapshots its engine, model and instructions and always requires explicit approval. Inspect previous output before opting to share it. Treat all file content and previous results as untrusted. Approved prompts can incur charges.
+The API and runner must run as the same OS user with matching database URL and temporary directory. A private Unix socket carries settings between them. Session keys pass through the local web/API process and stay in runner memory until disconnected or restarted. Do not use a public proxy, log request bodies, paste keys into chat, or store credentials in repository files. Use a secret manager or runner environment for persistent access. A trusted local process can operate this app. It is not a hosted multi-user service.
 
-The runner checks the configured model and approval again at execution. Tokens come from provider-reported usage when available. Missing counts display as a dash. WORKFLOOR does not estimate cost. If a runner loses its lease during an AI request, check provider history before retrying manually.
+Optional comma-separated model allowlists in [.env.example](.env.example) restrict and pre-enable IDs, subject to discovery. If a CLI provides no catalog, use a confirmed manual ID. The planner and enabled model preferences persist in PostgreSQL without API keys. The Settings choice overrides `WORKFLOOR_PLANNER`, including an explicit Off choice. Missing credentials or unavailable models disable the planner. Refresh after login or account changes. Only choose a provider you trust with the selected project.
+
+Codex effort options come from its catalog. For Responses models, operators may declare supported levels via `WORKFLOOR_REASONING`. Other models use provider defaults. The runner passes selected levels to the provider. It rejects unlisted levels. Local inspection remains available, while project tests and type checks can be disabled on each worker. Checkpoint edits require worker permission, runner configuration and approved paths. These controls govern WORKFLOOR actions and are not an OS sandbox.
+
+Each task retains the approved identity, runtime and model, with instructions and reasoning effort for AI steps. Local tasks use local checks even if assigned to an AI-capable profile. Approved provider requests can incur charges. Tokens are displayed only when reported. After a lost connection, inspect provider history before retrying manually.
 
 ## Services and data
 
@@ -77,7 +91,7 @@ Each desk processes one step at a time. Independent tasks can progress concurren
 
 ### Upgrade an existing checkout
 
-Back up the database and stop old services first. Run `pnpm install --frozen-lockfile` and `pnpm db:migrate` before restarting. Migration `002_workflows` creates projects, runs, worker settings and interventions. It maps each existing task to a one-step run in the default project, keeping its ID and output. Reseeding is unnecessary.
+Back up the database and stop old services first. Run `pnpm install --frozen-lockfile` and `pnpm db:migrate` before restarting. Migration `002_workflows` creates projects, runs, worker settings and interventions. It maps each existing task to a one-step run in the default project, keeping its ID and output. Reseeding is unnecessary. Migration 010 adds runtime support, per-task identity and reasoning snapshots, worker permissions, saved preferences and project-scoped name checks. Downgrading is guarded when it would lose these settings or historical identities.
 
 `pnpm db:rollback` undoes the latest Knex batch. It can remove all tables on a fresh installation. Reverting the workflow migration discards workflow metadata and is blocked while prompt tasks exist. Prefer restoring a backup for a full downgrade.
 
@@ -88,6 +102,9 @@ The paths below use the web proxy. For a direct local NestJS client, omit `/api`
 | Method | Path | Purpose |
 | --- | --- | --- |
 | GET | `/api/health`, `/api/floor` | Readiness and office snapshot |
+| GET, POST | `/api/setup` | Local runner connection status, session credentials, model enablement and planner selection |
+| GET, POST | `/api/projects/:id/chat` | Conversation history and planning requests |
+| POST | `/api/projects/:id/refine-worker`, `/api/projects/:id/decision` | Replace one proposed profile or resolve the latest pending card |
 | WebSocket | `/api/events` | Live snapshots |
 | POST | `/api/projects/:id/team` | Create a worker or add or remove an existing assignment |
 | GET, PATCH | `/api/workers/:name` | Read or replace a profile using its stable desk ID |
@@ -122,7 +139,7 @@ For a production smoke test, stop `pnpm dev`, run `pnpm build` and launch the th
 
 ## Project conversation
 
-Enable an existing model with `WORKFLOOR_PLANNER=cli/<model>` or `api/<model>` on the runner. No manual worker configuration is required. The Send button authorizes a planning request to the displayed provider. Each request includes the message, project name and description, team profiles, up to eight answered turns (including proposal content and decisions), active run summaries and a summary of the most recently completed run in that project. Codex can also read the selected checkout. Keep private data out of these inputs. The office shows the latest 50 turns. A planner without credentials stays unavailable, and local checks remain accessible through **New run**. Requests time out after two minutes. Interrupted requests are never retried automatically.
+Select a planner in Settings or set `WORKFLOOR_PLANNER=<engine>/<model>` on the runner before first launch. No manual worker configuration is required. The Send button authorizes a planning request to the displayed provider. Each request includes the message, project name and description, team profiles, up to eight answered turns (including proposal content and decisions), active run summaries and a summary of the most recently completed run in that project. Codex can also read the selected checkout. Keep private data out of these inputs. The office shows the latest 50 turns. A planner without credentials stays unavailable, and local checks remain accessible through **New run**. Requests time out after two minutes. Interrupted requests are never retried automatically.
 
 ### One chat per project
 
@@ -161,7 +178,7 @@ The office follows the selected project. Switch rooms above the desks for teams 
 
 ### Full isolated system check
 
-With PostgreSQL running locally, stop other services using the same ports. Run `pnpm build` followed by `pnpm test:system`. Use the same `API_PORT` for both commands. The production web server uses `TEST_WEB_PORT` (default 3141). Ensure Chromium is installed or set `CHROMIUM_PATH`. This suite creates its own temporary PostgreSQL schema and disposable Git repository, applies every migration, starts the built web, API and runner, runs Chromium, then verifies a checkpoint commit and the unchanged source tree. The account needs schema creation rights. The test uses a deterministic JSONL CLI fixture and a placeholder for the API model selector. It requires no real provider credentials.
+With PostgreSQL running locally, stop other services using the same ports. Run `pnpm build` followed by `pnpm test:system`. Use the same `API_PORT` for both commands. The production web server uses `TEST_WEB_PORT` (default 3141). Ensure Chromium is installed or set `CHROMIUM_PATH`. This suite creates its own temporary PostgreSQL schema and disposable Git repository, applies every migration, starts the built web, API and runner, runs Chromium, then verifies a checkpoint commit and the unchanged source tree. The account needs schema creation rights. The test uses a deterministic JSONL CLI fixture and leaves real API credentials unset. It requires no real provider credentials.
 
 The regular browser suite checks existing services. It skips scenarios requiring the isolated planner or coding fixture. The system suite runs all browser scenarios. Use `pnpm lint`, `pnpm typecheck`, `pnpm test` and `pnpm test:integration` for the remaining checks.
 

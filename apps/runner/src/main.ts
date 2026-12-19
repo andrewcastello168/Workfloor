@@ -15,6 +15,7 @@ import { code } from "./coding";
 import { execute } from "./execute";
 import { configuration, promptJob } from "./providers";
 
+import { startControl } from "./connections";
 import { plan } from "./planner";
 const db = connect();
 const config = configuration(process.env.WORKFLOOR_ROOT || repoRoot, process.env);
@@ -95,4 +96,19 @@ async function discover() {
   }
   await Promise.all(desks.values());
 }
-void Promise.all([discover(), plan(db, config, () => stopping)]).finally(() => db.destroy());
+async function start() {
+  const server = await startControl(db, config);
+  try {
+    await Promise.all([discover(), plan(db, config, () => stopping)]);
+  } finally {
+    server.close();
+  }
+}
+void start()
+  .catch(() => {
+    console.error(
+      "Runner setup failed. Check migrations, runtime configuration and other running instances.",
+    );
+    process.exitCode = 1;
+  })
+  .finally(() => db.destroy());
