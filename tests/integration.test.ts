@@ -14,6 +14,11 @@ import {
   archiveProject,
   WorkflowConflict,
   changeTeam,
+  nextMessage,
+  expireRequests,
+  sendMessage,
+  conversation,
+  decide,
 } from "@workfloor/database";
 import { defaultProject, runInput } from "@workfloor/shared";
 
@@ -203,4 +208,278 @@ test("new members belong to selected projects and unfinished handoffs prevent re
   assert.equal((await details(db, queued.runId)).steps[0].output, "verified");
   await changeTeam(db, other.id, { action: "add", worker: runner });
   assert.ok(await enqueue(db, { ...task, projectId: other.id }));
+});
+
+test("planner turns require the advertised provider and are claimed only once", async (t) => {
+  const db = await database(t);
+  await db.migrate.latest();
+  const planner = { engine: "cli" as const, model: "test" };
+  const input = { ...planner, message: "Hello", after: 0 };
+  await assert.rejects(sendMessage(db, defaultProject, input), WorkflowConflict);
+  await db("runners").update({ capabilities: { planner }, heartbeat: db.fn.now() });
+  const turn = await sendMessage(db, defaultProject, input);
+  await assert.rejects(sendMessage(db, defaultProject, input), WorkflowConflict);
+  const claims = await Promise.all([nextMessage(db, planner), nextMessage(db, planner)]);
+  assert.equal(claims.filter(Boolean).length, 1);
+  assert.equal((await conversation(db, defaultProject)).turns[0].id, turn.id);
+  assert.equal(await db("runs").first(), undefined);
+});
+
+test("superseded and duplicate proposal approvals cannot enqueue work", async (t) => {
+  const db = await database(t);
+  await db.migrate.latest();
+  const proposal = {
+    title: "Audit",
+    team: [
+      { displayName: "Emma", role: "Auditor", instructions: "", engine: "local", model: null, avatar: 1 },
+    ],
+    steps: [{ worker: "Emma", kind: "git" }],
+  };
+  const insert = async () =>
+    (
+      await db("turns")
+        .insert({
+          projectId: defaultProject,
+          engine: "cli",
+          model: "test",
+          message: "inspect",
+          status: "answered",
+          proposal,
+        })
+        .returning("*")
+    )[0];
+  const previous = await insert();
+  const current = await insert();
+  const approve = (id: number) => decide(db, defaultProject, { id, decision: "approve" });
+  await assert.rejects(approve(previous.id), WorkflowConflict);
+  assert.equal(await db("runs").first(), undefined);
+  const results = await Promise.allSettled([approve(current.id), approve(current.id)]);
+  assert.equal(results.filter((r) => r.status === "fulfilled").length, 1);
+  assert.equal((await db("runs")).length, 1);
+  assert.ok(await db("runners").where({ displayName: "Emma" }).first());
+});
+
+test("parallel branches join only after all parents finish and unrelated work survives failure", async (t) => {
+  const db = await database(t);
+  await db.migrate.latest();
+  const owner = randomUUID();
+  for (const fail of [false, true]) {
+    const run = await createRun(
+      db,
+      runInput.parse({
+        projectId: defaultProject,
+        title: "Branches",
+        steps: [
+          { runner: "Nova", kind: "overview" },
+          { runner: "Atlas", kind: "git", dependsOn: [] },
+          { runner: "Sage", kind: "tests", dependsOn: [1, 2] },
+        ],
+      }),
+    );
+    const a = await claim(db, "Nova", owner);
+    const b = await claim(db, "Atlas", owner);
+    assert.ok(a && b);
+    assert.equal((await snapshot(db)).active.length, 2);
+    await finish(db, "Nova", owner, a.id, fail ? { status: "failed", output: "failure" } : completed);
+    assert.equal(await claim(db, "Sage", owner), undefined);
+    assert.equal(await finish(db, "Atlas", owner, b.id, completed), 1);
+    const c = await claim(db, "Sage", owner);
+    if (!fail) {
+      assert.ok(c);
+      await finish(db, "Sage", owner, c.id, completed);
+    } else assert.equal(c, undefined);
+    const detail = await details(db, run.id);
+    assert.equal(detail.status, fail ? "failed" : "completed");
+    assert.equal(detail.completed, fail ? 1 : 3);
+  }
+});
+
+test("one revision transfers queued work, preserves a checkpoint and leaves active work running", async (t) => {
+  const db = await database(t);
+  await db.migrate.latest();
+  const run = await createRun(
+    db,
+    runInput.parse({
+      projectId: defaultProject,
+      title: "Transfer",
+      steps: [
+        { runner: "Nova", kind: "git" },
+        { runner: "Atlas", kind: "overview" },
+        { runner: "Pixel", kind: "todos" },
+      ],
+    }),
+  );
+  const owner = randomUUID();
+  const first = await claim(db, "Nova", owner);
+  await finish(db, "Nova", owner, first!.id, {
+    ...completed,
+    inputTokens: 4,
+    outputTokens: 3,
+    checkpoint: { folder: "example", base: "base", commit: "result" },
+  });
+  const active = await claim(db, "Atlas", owner);
+  const planner = { engine: "cli" as const, model: "test" };
+  await db("runners").where({ name: "Sage" }).update({ heartbeat: db.fn.now(), capabilities: { planner } });
+  const rev = {
+    team: [{ displayName: "Sage", avatar: 2, role: "Lead", engine: "local", model: null, instructions: "" }],
+    remove: ["Pixel"],
+    changes: [
+      { step: 3, task: { worker: "Sage", kind: "git", dependsOn: [2] } },
+      { step: 4, task: { worker: "Sage", kind: "overview", dependsOn: [3] } },
+    ],
+    impact: "Transfer",
+    rework: "None",
+  };
+  const turn = await sendMessage(db, defaultProject, {
+    ...planner,
+    targetId: run.id,
+    message: "Move it",
+    after: 0,
+  });
+  const approve = () => decide(db, defaultProject, { id: turn.id, decision: "approve" });
+  await db("turns")
+    .where({ id: turn.id })
+    .update({ status: "answered", revision: { ...rev, changes: [] } });
+  await assert.rejects(approve(), WorkflowConflict);
+  await db("turns").where({ id: turn.id }).update({ revision: rev });
+  await approve();
+  const data = await details(db, run.id);
+  assert.equal(data.steps[0].checkpoint.commit, "result");
+  assert.equal(data.steps[0].inputTokens, 4);
+  assert.equal(data.completed, 1);
+  assert.equal(data.total, 4);
+  assert.equal(data.version, 2);
+  assert.equal(data.steps[1].status, "running");
+  assert.equal(data.steps[2].runner, "Sage");
+  assert.equal(await finish(db, "Atlas", owner, active!.id, completed), 1);
+  assert.equal((await claim(db, "Sage", owner))?.step, 3);
+  assert.equal((await db("revisions")).length, 1);
+  await assert.rejects(approve(), WorkflowConflict);
+});
+
+test("an approval cannot replace a step that started while the proposal was open", async (t) => {
+  const db = await database(t);
+  await db.migrate.latest();
+  const run = await createRun(
+    db,
+    runInput.parse({ projectId: defaultProject, title: "Race", steps: [{ runner: "Nova", kind: "git" }] }),
+  );
+  const planner = { engine: "cli" as const, model: "test" };
+  await db("runners").update({ heartbeat: db.fn.now(), capabilities: { planner } });
+  const turn = await sendMessage(db, defaultProject, {
+    ...planner,
+    targetId: run.id,
+    message: "Cancel task",
+    after: 0,
+  });
+  await db("turns").update({
+    status: "answered",
+    revision: { team: [], remove: [], changes: [{ step: 1, task: null }], impact: "Cancel", rework: "None" },
+  });
+  await claim(db, "Nova", randomUUID());
+  await assert.rejects(decide(db, defaultProject, { id: turn.id, decision: "approve" }), WorkflowConflict);
+  await decide(db, defaultProject, { id: turn.id, decision: "dismiss" });
+  assert.equal((await details(db, run.id)).status, "running");
+  assert.equal((await db("revisions")).length, 0);
+});
+
+test("a fast check emits durable start and completion events between snapshots", async (t) => {
+  const db = await database(t);
+  await db.migrate.latest();
+  const job = await enqueue(db, { kind: "overview", runner: "Nova" });
+  const owner = randomUUID();
+  await claim(db, "Nova", owner);
+  await finish(db, "Nova", owner, job.id, completed);
+  assert.deepEqual(
+    (await snapshot(db)).activity.map((a) => a.event),
+    ["completed", "running"],
+  );
+});
+
+test("expired planner requests cannot be claimed and earlier usage is preserved", async (t) => {
+  const db = await database(t);
+  await db.migrate.latest();
+  const planner = { engine: "cli" as const, model: "fixture" };
+  await db("runners").update({ heartbeat: db.fn.now(), capabilities: { planner } });
+  await db("turns").insert({
+    ...planner,
+    projectId: defaultProject,
+    message: "First",
+    status: "answered",
+    inputTokens: 9,
+    outputTokens: 2,
+  });
+  const [stale] = await db("turns")
+    .insert({ ...planner, projectId: defaultProject, message: "Later", createdAt: new Date(0) })
+    .returning("*");
+  assert.equal(await nextMessage(db, planner), undefined);
+  await expireRequests(db);
+  const history = await conversation(db, defaultProject);
+  assert.equal(history.turns.at(-1)?.status, "failed");
+  assert.ok(history.usage);
+  assert.equal(Number(history.usage.input), 9);
+  assert.equal(Number(history.usage.output), 2);
+  await sendMessage(db, defaultProject, { ...planner, after: stale.id, message: "New message" });
+  assert.equal((await nextMessage(db, planner))?.turn.message, "New message");
+});
+
+test("automatic context isolates projects, excludes task contents and separates finished work", async (t) => {
+  const db = await database(t);
+  await db.migrate.latest();
+  const planner = { engine: "cli" as const, model: "fixture" };
+  const owner = randomUUID();
+  const done = await enqueue(db, { kind: "git", runner: "Nova" });
+  await claim(db, "Nova", owner);
+  await finish(db, "Nova", owner, done.id, completed);
+  const [other] = await db("projects").insert({ name: "Private" }).returning("*");
+  const outside = await enqueue(db, { projectId: other.id, kind: "overview", runner: "Atlas" });
+  const waiting = await enqueue(db, { kind: "todos", runner: "Pixel" });
+  await db("tasks")
+    .where({ id: waiting.id })
+    .update({ prompt: "private prompt", files: ["private.ts"], output: "private output" });
+  await db("runners").where({ name: "Sage" }).update({ heartbeat: db.fn.now(), capabilities: { planner } });
+  await sendMessage(db, defaultProject, { ...planner, after: 0, message: "Change the assignment" });
+  const result = await nextMessage(db, planner);
+  assert.ok(result);
+  const { context, targets } = result;
+  assert.deepEqual(
+    context.activeRuns.map((r) => r.id),
+    [waiting.runId],
+  );
+  assert.equal(context.lastCompleted.id, done.runId);
+  assert.equal(targets[0].tasks[0].prompt, "private prompt");
+  assert.ok(!JSON.stringify(context).includes(outside.runId));
+  assert.doesNotMatch(JSON.stringify(context), /private prompt|private\.ts|private output|verified/);
+});
+
+test("a question keeps the last card actionable only after the reply is ready", async (t) => {
+  const db = await database(t);
+  await db.migrate.latest();
+  const planner = { engine: "cli" as const, model: "fixture" };
+  await db("runners").update({ heartbeat: db.fn.now(), capabilities: { planner } });
+  const [card] = await db("turns")
+    .insert({
+      ...planner,
+      projectId: defaultProject,
+      status: "answered",
+      message: "Check Git",
+      proposal: {
+        title: "Audit",
+        team: [
+          { displayName: "Nova", role: "Auditor", avatar: 1, engine: "local", model: null, instructions: "" },
+        ],
+        steps: [{ worker: "Nova", kind: "git" }],
+      },
+    })
+    .returning("*");
+  const question = await sendMessage(db, defaultProject, {
+    ...planner,
+    after: card.id,
+    message: "What will happen?",
+  });
+  const approve = () => decide(db, defaultProject, { decision: "approve", id: card.id });
+  await assert.rejects(approve(), WorkflowConflict);
+  await db("turns").where({ id: question.id }).update({ status: "answered", reply: "A Git check." });
+  assert.ok((await approve()).runId);
+  await assert.rejects(approve(), WorkflowConflict);
 });

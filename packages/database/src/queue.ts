@@ -1,6 +1,6 @@
 import type { Knex } from "knex";
 import type { Capabilities, Runner, TaskDetail, Run } from "@workfloor/shared";
-import { stopPending, updateRun } from "./workflows";
+import { reconcile } from "./graph";
 
 export const expired = "now() - interval '15 seconds'";
 export interface Job extends TaskDetail {
@@ -12,6 +12,7 @@ export interface Result {
   output: string;
   inputTokens?: number;
   outputTokens?: number;
+  checkpoint?: TaskDetail["checkpoint"];
 }
 
 // Always lock a workstation before a run, then its tasks. Interventions only lock
@@ -20,21 +21,22 @@ async function recover(tx: Knex, runner: Runner) {
   const stale = await tx("tasks").where({ runner, status: "running" }).first();
   if (!stale) return;
   const run = await tx("runs").where({ id: stale.runId }).forUpdate().first();
-  if (run.status !== "running" || run.step !== stale.step) return;
+  if (
+    !["running", "review"].includes(run.status) ||
+    !(await tx("tasks").where({ id: stale.id, status: "running" }).first())
+  )
+    return;
   // Never automatically repeat a possibly billable request.
   if (stale.engine !== "local") {
-    await tx("tasks")
-      .where({ id: stale.id })
-      .update({
-        status: "failed",
-        finishedAt: tx.fn.now(),
-        output: "Lost connection to the runner. Check provider history before retrying.",
-      });
-    await stopPending(tx, run.id);
-    await updateRun(tx, run.id, "failed", run.step);
+    await tx("tasks").where({ id: stale.id }).update({
+      status: "failed",
+      finishedAt: tx.fn.now(),
+      output: "Lost connection to the runner. Check provider history before retrying.",
+    });
+    await reconcile(tx, run);
   } else {
     await tx("tasks").where({ id: stale.id }).update({ status: "queued", startedAt: null });
-    await updateRun(tx, run.id, run.pauseRequested ? "paused" : "queued", run.step);
+    await reconcile(tx, run);
   }
 }
 
@@ -62,24 +64,31 @@ export async function claim(
     if (slot.owner !== owner) await recover(tx, runner);
     const run = await tx("runs")
       .join("tasks", function () {
-        this.on("tasks.runId", "runs.id").andOn("tasks.step", "runs.step");
+        this.on("tasks.runId", "runs.id");
       })
-      .where({ "runs.status": "queued", "tasks.status": "queued", "tasks.runner": runner })
+      .whereIn("runs.status", ["queued", "running", "review"])
+      .where({ "runs.pauseRequested": false, "tasks.status": "queued", "tasks.runner": runner })
+      .whereRaw('(NOT tasks.review OR tasks."approvedAt" IS NOT NULL)')
+      .whereRaw(
+        `not exists(select 1 from tasks d where d."runId"=runs.id and d.step=any(tasks."dependsOn") and d.status<>'completed')`,
+      )
       .select("runs.*", "tasks.id as taskId")
       .orderBy("runs.createdAt")
       .orderBy("runs.id")
+      .orderBy("tasks.step")
       .forUpdate("runs")
       .skipLocked()
       .first();
     if (!run) return;
     const [claimed] = await tx("tasks")
-      .where({ id: run.taskId })
+      .where({ id: run.taskId, status: "queued" })
       .update({ status: "running", startedAt: tx.fn.now() })
       .returning("*");
-    await updateRun(tx, run.id, "running", run.step, run.pauseRequested);
+    if (!claimed) return;
+    await reconcile(tx, run);
     const previous = claimed.includePrevious
       ? await tx("tasks")
-          .where({ runId: run.id, step: run.step - 1 })
+          .where({ runId: run.id, step: claimed.step - 1 })
           .first("output")
       : null;
     return { ...claimed, workspace: run.workspace, previous: previous?.output ?? "" };
@@ -92,24 +101,12 @@ export async function finish(db: Knex, runner: Runner, owner: string, id: string
     const task = await tx("tasks").where({ id, runner, status: "running" }).first();
     if (!task) return 0;
     const run: Run = await tx("runs").where({ id: task.runId }).forUpdate().first();
-    if (run.status !== "running" || run.step !== task.step) return 0;
-    await tx("tasks")
-      .where({ id })
+    if (!["running", "review"].includes(run.status)) return 0;
+    const written = await tx("tasks")
+      .where({ id, status: "running" })
       .update({ ...result, output: result.output.replaceAll("\0", "\uFFFD"), finishedAt: tx.fn.now() });
-    if (result.status === "failed" || run.total === run.step) {
-      await stopPending(tx, run.id);
-      await updateRun(tx, run.id, result.status, run.step);
-    } else {
-      const next = await tx("tasks")
-        .where({ runId: run.id, step: run.step + 1 })
-        .first();
-      await updateRun(
-        tx,
-        run.id,
-        run.pauseRequested ? "paused" : next.review ? "review" : "queued",
-        next.step,
-      );
-    }
+    if (!written) return 0;
+    await reconcile(tx, run);
     return 1;
   });
 }

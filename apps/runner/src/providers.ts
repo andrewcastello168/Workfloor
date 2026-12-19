@@ -41,7 +41,26 @@ export function configuration(root: string, env: NodeJS.ProcessEnv) {
     cli: bin ? models(env.WORKFLOOR_CLI_MODELS) : [],
     api: env.OPENAI_API_KEY ? models(env.WORKFLOOR_API_MODELS) : [],
   };
-  return { capabilities, roots, bin, key: env.OPENAI_API_KEY };
+  if (env.WORKFLOOR_PLANNER) {
+    const [engine, model, ...extra] = env.WORKFLOOR_PLANNER.split("/");
+    if (extra.length || (engine !== "cli" && engine !== "api") || !capabilities[engine].includes(model))
+      throw new Error("Planner requires an enabled engine/model");
+    capabilities.planner = { engine, model };
+  }
+  let storage: string | undefined;
+  if (env.WORKFLOOR_CHECKPOINTS) {
+    storage = realpathSync(env.WORKFLOOR_CHECKPOINTS);
+    if (
+      !isAbsolute(env.WORKFLOOR_CHECKPOINTS) ||
+      !statSync(storage).isDirectory() ||
+      [...roots.values()].some(
+        (r) => storage === r || storage!.startsWith(r + "/") || r.startsWith(storage! + "/"),
+      )
+    )
+      throw Error("Use a separate absolute checkpoint directory outside the workspace.");
+    capabilities.coding = true;
+  }
+  return { capabilities, roots, bin, storage, key: env.OPENAI_API_KEY };
 }
 
 type Config = ReturnType<typeof configuration>;
@@ -153,17 +172,7 @@ function requestCLI(cwd: string, bin: string, model: string, input: string, sign
 }
 
 export async function promptJob(job: Job, config: Config, abort: AbortSignal): Promise<Result> {
-  const root = config.roots.get(job.workspace);
-  const { engine, model } = job;
-  if (
-    !root ||
-    !job.approvedAt ||
-    !model ||
-    engine === "local" ||
-    !config.capabilities[engine].includes(model)
-  )
-    return { status: "failed", output: "Missing approval or unavailable workspace, provider or model." };
-  const signal = AbortSignal.any([abort, AbortSignal.timeout(120000)]);
+  if (!job.approvedAt) return { status: "failed", output: "Missing approval." };
   const input = [
     job.instructions,
     job.prompt,
@@ -172,6 +181,20 @@ export async function promptJob(job: Job, config: Config, abort: AbortSignal): P
   ]
     .filter(Boolean)
     .join("\n\n");
+  return invoke(job, config, abort, input);
+}
+
+export async function invoke(
+  job: Pick<Job, "engine" | "model" | "workspace">,
+  config: Config,
+  abort: AbortSignal,
+  input: string,
+): Promise<Result> {
+  const root = config.roots.get(job.workspace);
+  const { engine, model } = job;
+  if (!root || !model || engine === "local" || !config.capabilities[engine].includes(model))
+    return { status: "failed", output: "Missing approval or unavailable workspace, provider or model." };
+  const signal = AbortSignal.any([abort, AbortSignal.timeout(120000)]);
   try {
     const result =
       engine === "api"

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Maximize, Minimize, Minus, Plus, Moon, Sun } from "lucide-react";
+import { ChevronLeft, ChevronRight, Maximize, Minimize, Minus, Plus, Moon, Sun } from "lucide-react";
 import { type Floor, type Worker } from "@workfloor/shared";
 import { person, spots } from "@/lib/art/people";
 import type { Activity } from "@/lib/art/scene";
@@ -39,6 +39,10 @@ export function Office({
   animate: boolean;
   select: (worker: Worker) => void;
 }) {
+  const [area, changeArea] = useState(0);
+  const areas = Math.max(1, Math.ceil(floor.workers.length / 4));
+  const room = Math.min(area, areas - 1);
+  const desks = floor.workers.slice(room * 4, room * 4 + 4);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [night, setNight] = useState(false);
   const activity = useRef<Activity>({
@@ -62,12 +66,12 @@ export function Office({
       running: floor.active.map((task) => task.runner),
       animate,
       night,
-      ids: floor.workers.map((w) => w.name),
-      avatars: floor.workers.map((w) => w.avatar),
+      ids: desks.map((w) => w.name),
+      avatars: desks.map((w) => w.avatar),
       online: floor.online,
       review: floor.runs.filter((r) => r.status === "review").map((r) => r.runner),
     };
-  }, [floor, animate, night]);
+  }, [floor, desks, animate, night]);
   useEffect(() => {
     let disposed = false;
     let destroy: (() => void) | undefined;
@@ -86,7 +90,7 @@ export function Office({
     const el = viewport.current!;
     el.scrollLeft = (el.scrollWidth - el.clientWidth) / 2;
     el.scrollTop = (el.scrollHeight - el.clientHeight) / 2;
-  }, [zoom, expanded]);
+  }, [zoom, expanded, room]);
   useEffect(() => {
     function close(e: KeyboardEvent) {
       if (e.key === "Escape" && !document.querySelector('[role="dialog"]')) setExpanded(false);
@@ -119,7 +123,7 @@ export function Office({
       >
         <div className="scene" style={{ width: zoom + "%", minWidth: 8.5 * zoom }}>
           <canvas ref={canvas} width={640} height={196} aria-label="Live pixel office" />
-          {floor.workers.slice(0, 4).map((worker, i) => {
+          {desks.map((worker, i) => {
             const name = worker.name;
             const active = floor.active.find((task) => task.runner === name);
             const review = floor.runs.some((r) => r.runner === name && r.status === "review");
@@ -145,6 +149,19 @@ export function Office({
           })}
         </div>
       </div>
+      {areas > 1 && (
+        <div className="rooms">
+          <button aria-label="Previous room" disabled={!room} onClick={() => changeArea(room - 1)}>
+            <ChevronLeft />
+          </button>
+          <strong>
+            Room {room + 1} / {areas}
+          </strong>
+          <button aria-label="Next room" disabled={room === areas - 1} onClick={() => changeArea(room + 1)}>
+            <ChevronRight />
+          </button>
+        </div>
+      )}
       <div className="zoom">
         <button disabled={zoom === 100} aria-label="Zoom out" onClick={() => setZoom(zoom - 25)}>
           <Minus />

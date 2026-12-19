@@ -7,6 +7,8 @@ import { expired } from "./queue";
 export * from "./workflows";
 export * from "./queue";
 export * from "./teams";
+export * from "./chat";
+export * from "./proposals";
 
 export const repoRoot = path.resolve(__dirname, "../../..");
 const envPath = path.join(repoRoot, ".env");
@@ -71,6 +73,7 @@ export async function snapshot(db: Knex) {
         recent,
         queued: pending.filter((run) => run.status === "queued").length,
         workers,
+        activity: await tx("activity").orderBy("id", "desc").limit(128),
         projects,
         runs: [...pending, ...done],
       };

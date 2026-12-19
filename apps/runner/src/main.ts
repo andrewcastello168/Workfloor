@@ -1,10 +1,21 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
-import { claim, connect, finish, heartbeat, release, repoRoot, type Job } from "@workfloor/database";
+import {
+  expireRequests,
+  claim,
+  connect,
+  finish,
+  heartbeat,
+  release,
+  repoRoot,
+  type Job,
+} from "@workfloor/database";
 import { type Runner } from "@workfloor/shared";
+import { code } from "./coding";
 import { execute } from "./execute";
 import { configuration, promptJob } from "./providers";
 
+import { plan } from "./planner";
 const db = connect();
 const config = configuration(process.env.WORKFLOOR_ROOT || repoRoot, process.env);
 let stopping = false;
@@ -27,6 +38,7 @@ async function processJob(job: Job, owner: string) {
   try {
     const root = config.roots.get(job.workspace);
     if (!root) return { status: "failed" as const, output: "Workspace unavailable on this runner." };
+    if (job.kind === "prompt" && job.files.length) return await code(job, config, abort.signal);
     if (job.kind === "prompt") return await promptJob(job, config, abort.signal);
     return await execute(root, job.kind, abort.signal);
   } finally {
@@ -61,8 +73,10 @@ console.log("Local execution ready for", config.roots.size, "workspace(s)");
 async function discover() {
   while (!stopping) {
     try {
+      await expireRequests(db);
       const projects: { team: string[] }[] = await db("projects").where({ archived: false }).select("team");
-      assigned = new Set(projects.flatMap((p) => p.team));
+      const draining: string[] = await db("tasks").where({ status: "running" }).pluck("runner");
+      assigned = new Set([...draining, ...projects.flatMap((p) => p.team)]);
       for (const id of assigned)
         if (!desks.has(id)) {
           desks.set(
@@ -81,4 +95,4 @@ async function discover() {
   }
   await Promise.all(desks.values());
 }
-void discover().finally(() => db.destroy());
+void Promise.all([discover(), plan(db, config, () => stopping)]).finally(() => db.destroy());

@@ -183,7 +183,10 @@ export function WorkerPanel({
           </div>
         </>
       )}
-      <Button onClick={() => start(worker.name)}>
+      <Button
+        disabled={!floor.workers.some((w) => w.name === worker.name)}
+        onClick={() => start(worker.name)}
+      >
         <Plus />
         New run for {worker.displayName}
       </Button>

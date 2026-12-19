@@ -54,6 +54,8 @@ export const teamChange = z.discriminatedUnion("action", [
 ]);
 export type TeamChange = z.infer<typeof teamChange>;
 export interface Capabilities {
+  coding?: boolean;
+  planner?: Planner;
   cli: string[];
   api: string[];
   roots: string[];
@@ -80,6 +82,44 @@ export const taskInput = z.strictObject({
 });
 export type TaskInput = z.infer<typeof taskInput>;
 export type Kind = TaskInput["kind"];
+const editPath = z
+  .string()
+  .max(180)
+  .regex(/^(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*\.(?:tsx?|jsx?|css|md|html)$/);
+export const editFiles = z
+  .array(editPath)
+  .max(4)
+  .refine((paths) => new Set(paths).size === paths.length);
+export const editResponse = z
+  .strictObject({
+    files: z
+      .array(
+        z.strictObject({
+          path: editPath,
+          content: z
+            .string()
+            .min(1)
+            .max(24576)
+            .refine((s) => !s.includes("\0")),
+        }),
+      )
+      .min(1)
+      .max(4),
+  })
+  .refine((r) => editFiles.safeParse(r.files.map((f) => f.path)).success);
+const dependencies = z.array(z.number().int().positive()).max(8).optional();
+function validGraph(steps: { dependsOn?: number[]; includePrevious: boolean }[]) {
+  return steps.every(
+    (s, i) =>
+      !s.dependsOn ||
+      (new Set(s.dependsOn).size === s.dependsOn.length &&
+        s.dependsOn.every((n) => n <= i) &&
+        (!s.includePrevious || s.dependsOn.includes(i))),
+  );
+}
+export function prerequisites(s: { dependsOn?: number[] }, i: number) {
+  return s.dependsOn ?? (i ? [i] : []);
+}
 const stepInput = z
   .strictObject({
     runner,
@@ -87,16 +127,21 @@ const stepInput = z
     review: z.boolean().default(false),
     prompt: text.max(6000).default(""),
     includePrevious: z.boolean().default(false),
+    dependsOn: dependencies,
+    files: editFiles.optional(),
   })
-  .refine((s) => (s.kind === "prompt" ? s.prompt.length > 0 : !s.prompt && !s.includePrevious));
+  .refine((s) =>
+    s.kind === "prompt" ? s.prompt.length > 0 : !s.files?.length && !s.prompt && !s.includePrevious,
+  );
 export const runInput = z
   .strictObject({ projectId: z.uuid(), title, steps: z.array(stepInput).min(1).max(8) })
-  .refine((r) => !r.steps[0]?.includePrevious);
+  .refine((r) => !r.steps[0]?.includePrevious && validGraph(r.steps));
 export type RunInput = z.infer<typeof runInput>;
 export type StepInput = RunInput["steps"][number];
 export const intervention = z.strictObject({
   action: z.enum(["approve", "reject", "pause", "resume", "cancel"]),
-  step: z.number().int().min(1).max(8),
+  step: z.number().int().min(1).max(32),
+  version: z.number().int().positive().optional(),
   note: text.max(1000).default(""),
 });
 export type Intervention = z.infer<typeof intervention>;
@@ -120,6 +165,10 @@ export interface Task {
   outputTokens: number | null;
 }
 export interface TaskDetail extends Task {
+  retired: boolean;
+  files: string[];
+  checkpoint: { base: string; commit: string; folder: string } | null;
+  dependsOn: number[];
   output: string;
   prompt: string;
   instructions: string;
@@ -127,12 +176,14 @@ export interface TaskDetail extends Task {
   feedback: string;
 }
 export interface Run {
+  version: number;
   id: string;
   projectId: string;
   title: string;
   status: RunStatus;
   step: number;
   total: number;
+  completed: number;
   pauseRequested: boolean;
   createdAt: string;
   updatedAt: string;
@@ -157,6 +208,16 @@ export interface Usage {
   metered: number;
 }
 export interface Floor {
+  activity: {
+    id: number;
+    projectId: string;
+    taskId: string;
+    runId: string;
+    worker: string;
+    label: string;
+    event: string;
+    createdAt: string;
+  }[];
   online: Runner[];
   active: Task[];
   recent: Task[];
@@ -164,4 +225,144 @@ export interface Floor {
   workers: Worker[];
   projects: Project[];
   runs: Run[];
+}
+
+export const messageInput = z.strictObject({
+  targetId: z.uuid().optional(),
+  message: text.min(1).max(6000),
+  after: z.number().int().nonnegative(),
+  engine: z.enum(["cli", "api"]),
+  model,
+});
+export type Message = z.infer<typeof messageInput>;
+export type Planner = Pick<Message, "engine" | "model">;
+export interface RevisionTarget {
+  status?: RunStatus;
+  id: string;
+  version: number;
+  title: string;
+  tasks: Pick<
+    TaskDetail,
+    | "step"
+    | "runner"
+    | "kind"
+    | "status"
+    | "dependsOn"
+    | "prompt"
+    | "engine"
+    | "model"
+    | "files"
+    | "retired"
+    | "review"
+    | "includePrevious"
+  >[];
+  team: Pick<Worker, "name" | "displayName" | "role" | "engine" | "model">[];
+}
+export type Turn = Planner & {
+  target: RevisionTarget | null;
+  revision: Revision | null;
+  proposal: Proposal | null;
+  decision: Decision["decision"] | null;
+  runId: string | null;
+  id: number;
+  projectId: string;
+  message: string;
+  reply: string;
+  status: "queued" | "planning" | "answered" | "failed";
+  inputTokens: number | null;
+  outputTokens: number | null;
+};
+export interface Conversation {
+  turns: Turn[];
+  planner?: Planner;
+  usage: { input: string | null; output: string | null; reported: string };
+}
+
+const plannedStep = z.strictObject({
+  worker: text.min(1).max(18),
+  kind: z.enum(Object.keys(actions) as (keyof typeof actions)[]),
+  prompt: text.max(6000).default(""),
+  includePrevious: z.boolean().default(false),
+  dependsOn: dependencies,
+  files: editFiles.optional(),
+  review: z.boolean().default(false),
+});
+export const proposalSchema = z
+  .strictObject({
+    title,
+    team: z.array(workerInput).min(1).max(8),
+    steps: z.array(plannedStep).min(1).max(8),
+  })
+  .refine((p) => {
+    const names = p.team.map((w) => w.displayName.toLowerCase());
+    return (
+      validGraph(p.steps) &&
+      new Set(names).size === names.length &&
+      p.steps.every((s, i) => {
+        const w = p.team.find((w) => w.displayName === s.worker);
+        return (
+          w &&
+          (s.kind === "prompt"
+            ? w.engine !== "local" && !!s.prompt && (i > 0 || !s.includePrevious)
+            : !s.files?.length && !s.prompt && !s.includePrevious)
+        );
+      })
+    );
+  });
+export type Proposal = z.infer<typeof proposalSchema>;
+export const revisionSchema = z
+  .strictObject({
+    team: z.array(workerInput).max(8),
+    remove: z.array(text.min(1).max(18)).max(8),
+    changes: z
+      .array(
+        z.strictObject({
+          step: z.number().int().min(1).max(32),
+          task: plannedStep.extend({ dependsOn: z.array(z.number().int().positive()).max(32) }).nullable(),
+        }),
+      )
+      .max(16),
+    impact: text.min(1).max(1500),
+    rework: text.min(1).max(1200),
+  })
+  .refine((r) => {
+    if (!r.changes.length && !r.remove.length && !r.team.length) return false;
+    const names = r.team.map((w) => w.displayName.toLowerCase());
+    if (
+      new Set(names).size !== names.length ||
+      new Set(r.changes.map((c) => c.step)).size !== r.changes.length ||
+      r.remove.some((n) => names.includes(n.toLowerCase()))
+    )
+      return false;
+    return r.changes.every(({ step, task }) => {
+      if (!task) return true;
+      const w = r.team.find((w) => w.displayName === task.worker);
+      return (
+        w &&
+        new Set(task.dependsOn).size === task.dependsOn.length &&
+        task.dependsOn.every((n) => n < step) &&
+        (task.kind === "prompt"
+          ? w.engine !== "local" &&
+            !!task.prompt &&
+            (!task.includePrevious || task.dependsOn.includes(step - 1))
+          : !task.prompt && !task.includePrevious && !task.files?.length)
+      );
+    });
+  });
+export type Revision = z.infer<typeof revisionSchema>;
+export const plannerResponse = z.strictObject({
+  reply: text.min(1).max(4000),
+  proposal: proposalSchema.nullable(),
+  revision: revisionSchema.nullish(),
+  targetId: z.uuid().nullish(),
+});
+export const decisionInput = z.strictObject({
+  id: z.number().int().positive(),
+  decision: z.enum(["approve", "dismiss"]),
+});
+export type Decision = z.infer<typeof decisionInput>;
+export function permission(kind: keyof typeof actions, engine: Engine) {
+  if (kind === "prompt")
+    return engine === "cli" ? "Read workspace and send context via Codex" : "Send prompt to OpenAI";
+  return kind === "tests" || kind === "types" ? "Execute repository checks" : "Read workspace";
 }

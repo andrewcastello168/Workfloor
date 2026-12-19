@@ -1,6 +1,8 @@
+import { reconcile } from "./graph";
 import type { Knex } from "knex";
 import {
   actions,
+  prerequisites,
   defaultProject,
   finished,
   isFinished,
@@ -11,6 +13,7 @@ import {
   type Intervention,
   type RunStatus,
   type Worker,
+  type WorkerInput,
   type TaskDetail,
   type Project,
 } from "@workfloor/shared";
@@ -40,7 +43,7 @@ export async function details(db: Knex, id: string) {
   );
 }
 
-export async function createRun(db: Knex, input: RunInput) {
+export async function createRun(db: Knex, input: RunInput, profiles = new Map<string, WorkerInput>()) {
   return db.transaction(async (tx) => {
     const project: Project | undefined = await tx("projects")
       .where({ id: input.projectId })
@@ -52,22 +55,25 @@ export async function createRun(db: Knex, input: RunInput) {
       const worker = workers.find((w) => w.name === s.runner);
       if (!worker || !project.team.includes(s.runner))
         throw new WorkflowConflict("Choose a member of the project team.");
+      const execution = profiles.get(worker.name) ?? worker;
       const ai = s.kind === "prompt";
       if (
         ai &&
-        (worker.engine === "local" ||
-          !worker.model ||
-          !worker.capabilities[worker.engine].includes(worker.model))
+        (execution.engine === "local" ||
+          !execution.model ||
+          (!profiles.has(worker.name) && !worker.capabilities[execution.engine].includes(execution.model)))
       )
         throw new WorkflowConflict("Configure this worker with a supported CLI or API model first.");
       return {
         ...s,
+        dependsOn: prerequisites(s, index),
+        files: s.files ?? [],
         step: index + 1,
         title: input.steps.length === 1 ? input.title : actions[s.kind],
         review: ai || s.review,
-        engine: ai ? worker.engine : "local",
-        model: ai ? worker.model : null,
-        instructions: ai ? [worker.role, worker.instructions].filter(Boolean).join("\n") : "",
+        engine: ai ? execution.engine : "local",
+        model: ai ? execution.model : null,
+        instructions: ai ? [execution.role, execution.instructions].filter(Boolean).join("\n") : "",
       };
     });
     const [run] = await tx("runs")
@@ -82,10 +88,9 @@ export async function createRun(db: Knex, input: RunInput) {
     const tasks = await tx("tasks")
       .insert(steps.map((step) => ({ ...step, runId: run.id })))
       .returning("*");
+    await reconcile(tx, run);
     return {
-      ...run,
-      runner: steps[0].runner,
-      kind: steps[0].kind,
+      ...(await listRuns(tx).where("runs.id", run.id).first()),
       steps: tasks.sort((a, b) => a.step - b.step),
       events: [],
     };
@@ -124,13 +129,14 @@ export async function intervene(db: Knex, id: string, decision: Intervention) {
     const run: Run | undefined = await tx("runs").where({ id }).forUpdate().first();
     const { step, action, note } = decision;
     const conflict = new WorkflowConflict("Run changed. Review its current step before acting.");
-    if (!run || isFinished(run.status) || step !== run.step) throw conflict;
+    if (!run || isFinished(run.status) || step !== run.step || (decision.version ?? 1) !== run.version)
+      throw conflict;
     const task = await tx("tasks").where({ runId: id, step }).first();
     switch (action) {
       case "approve":
         if (run.status !== "review") throw conflict;
         await tx("tasks").where({ id: task.id }).update({ approvedAt: tx.fn.now(), feedback: note });
-        await updateRun(tx, id, "queued", step);
+        await reconcile(tx, run);
         break;
       case "reject":
       case "cancel":
@@ -143,17 +149,16 @@ export async function intervene(db: Knex, id: string, decision: Intervention) {
         break;
       case "pause":
         if (run.status === "queued") await updateRun(tx, id, "paused", step);
-        else if (run.status === "running" && !run.pauseRequested && step < run.total)
+        else if (run.status === "running" && !run.pauseRequested && run.completed + 1 < run.total)
           await updateRun(tx, id, "running", step, true);
         else throw conflict;
         break;
       case "resume":
-        if (run.status === "running" && run.pauseRequested) await updateRun(tx, id, "running", step);
-        else if (run.status === "paused")
-          await updateRun(tx, id, task.review && !task.approvedAt ? "review" : "queued", step);
+        if ((run.status === "running" && run.pauseRequested) || run.status === "paused")
+          await reconcile(tx, run, false);
         else throw conflict;
     }
-    await tx("interventions").insert({ runId: id, step, action, note });
+    await tx("interventions").insert({ runId: id, step, action, note, version: run.version });
   });
 }
 
