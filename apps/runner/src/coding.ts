@@ -7,7 +7,7 @@ import type { Job, Result } from "@workfloor/database";
 import { promptJob, type configuration } from "./providers";
 
 const execute = promisify(execFile);
-async function git(cwd: string, signal: AbortSignal, ...args: string[]) {
+export async function git(cwd: string, signal: AbortSignal, ...args: string[]) {
   const { stdout } = await execute(
     "git",
     [
@@ -30,6 +30,7 @@ async function git(cwd: string, signal: AbortSignal, ...args: string[]) {
         GIT_CONFIG_GLOBAL: "/dev/null",
         GIT_TERMINAL_PROMPT: "0",
         GIT_ALLOW_PROTOCOL: "file",
+        GIT_NO_REPLACE_OBJECTS: "1",
       },
     },
   );

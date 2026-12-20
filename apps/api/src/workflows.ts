@@ -24,6 +24,10 @@ import {
   controlPath,
   refineWorker,
   configureProfile,
+  recordReview,
+  availablePlanner,
+  liveCapabilities,
+  editMember,
   archiveProject,
   createRun,
   changeTeam,
@@ -41,6 +45,11 @@ import {
 import {
   intervention,
   setupInput,
+  sourceInput,
+  publication,
+  verification,
+  coordinatorInput,
+  deliveryDecision,
   refineInput,
   available,
   projectInput,
@@ -102,11 +111,16 @@ export class Workflows {
   configureRuntime(@Body() body: unknown) {
     return this.control(parse(setupInput, body));
   }
-  private async control(body?: unknown) {
+  private async control(body?: unknown, path = "/") {
     try {
       return await new Promise((resolve, reject) => {
         const req = request(
-          { socketPath: controlPath(), method: body ? "POST" : "GET", path: "/", timeout: 20000 },
+          {
+            socketPath: controlPath(),
+            method: body ? "POST" : "GET",
+            path,
+            timeout: path === "/" ? 20000 : 110000,
+          },
           (res) => {
             let raw = "";
             res
@@ -119,7 +133,13 @@ export class Workflows {
                 if (res.statusCode !== 200)
                   return reject(
                     new BadRequestException(
-                      "Could not verify the connection or model. Check access and retry.",
+                      path === "/"
+                        ? "Could not verify the connection or model. Check access and retry."
+                        : path === "/verify"
+                          ? "Could not check this checkpoint. Verify its state and the runner image."
+                          : path === "/publish"
+                            ? "Could not publish. Check runner permissions, GitHub access, the branch base and any existing draft."
+                            : "Workspace unavailable. Check the project name, configured storage and repository access.",
                     ),
                   );
                 try {
@@ -221,16 +241,77 @@ export class Workflows {
 
   @Post("projects")
   async project(@Body() body: unknown) {
-    const data = parse(projectInput, body);
+    const data = parse(sourceInput, body && typeof body === "object" ? { source: "local", ...body } : body);
+    if (data.source !== "local") return this.control(data, "/workspace");
     if (
-      data.workspace !== "default" &&
-      !(await this.db("runners")
-        .whereRaw("capabilities -> 'roots' @> ?::jsonb", [JSON.stringify([data.workspace])])
-        .first())
+      /^wf_[0-9a-f]{28}$/.test(data.workspace) ||
+      (data.workspace !== "default" && !(await liveCapabilities(this.db))?.roots.includes(data.workspace))
     )
-      throw new BadRequestException("Select a configured workspace.");
-    const [project] = await unique(this.db("projects").insert(data).returning("*"));
+      throw new BadRequestException("Select a registered local workspace.");
+    const [project] = await unique(
+      this.db("projects")
+        .insert({ ...data, team: [] })
+        .returning("*"),
+    );
     return project;
+  }
+  @Get("director/chat")
+  executive() {
+    return conversation(this.db, null);
+  }
+  @Post("director/chat")
+  ask(@Body() body: unknown) {
+    return sendMessage(this.db, null, parse(messageInput, body));
+  }
+  @Patch("coordinators/:id")
+  async coordinator(@Param("id") id: string, @Body() body: unknown) {
+    const lead = parse(coordinatorInput, body);
+    if (lead.planner && !(await availablePlanner(this.db, lead.planner)))
+      throw new ConflictException("Choose a connected model.");
+    if (id !== "director" && !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id))
+      throw new BadRequestException();
+    const updated = await (
+      id === "director"
+        ? this.db("headquarters").where({ id: 1 })
+        : this.db("projects").where({ id, archived: false })
+    ).update({ lead });
+    if (!updated) throw new NotFoundException();
+    return lead;
+  }
+  @Get("templates")
+  async library() {
+    return await this.db("templates").orderByRaw("profile->>'role'");
+  }
+  @Post("templates")
+  async newTemplate(@Body() body: unknown) {
+    const profile = parse(workerInput, body);
+    return (await this.db("templates").insert({ profile }).returning("*"))[0];
+  }
+  @Patch("templates/:id")
+  async editTemplate(@Param("id", ParseUUIDPipe) id: string, @Body() body: unknown) {
+    const [row] = await this.db("templates")
+      .where({ id })
+      .update({ profile: parse(workerInput, body) })
+      .returning("*");
+    if (!row) throw new NotFoundException();
+    return row;
+  }
+  @Patch("projects/:id/workers/:name")
+  editMember(@Param("id", ParseUUIDPipe) id: string, @Param("name") name: string, @Body() body: unknown) {
+    return editMember(this.db, id, name, parse(workerInput, body));
+  }
+  @Post("runs/:id/review")
+  review(@Param("id", ParseUUIDPipe) id: string, @Body() body: unknown) {
+    const { decision, version } = parse(deliveryDecision, body);
+    return recordReview(this.db, id, version, decision);
+  }
+  @Post("verify")
+  verify(@Body() body: unknown) {
+    return this.control(parse(verification, body), "/verify");
+  }
+  @Post("publish")
+  publish(@Body() body: unknown) {
+    return this.control(parse(publication, body), "/publish");
   }
 
   @Patch("projects/:id")

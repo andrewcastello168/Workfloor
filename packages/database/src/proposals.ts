@@ -1,6 +1,7 @@
 import type { Knex } from "knex";
 import {
   proposalSchema,
+  available,
   revisionSchema,
   validateTeam,
   type Refinement,
@@ -17,21 +18,16 @@ import {
 import { createRun, WorkflowConflict } from "./workflows";
 import { addProfile, ensureName, lockNames } from "./teams";
 import { revise } from "./revisions";
-import { expired } from "./queue";
+import { liveCapabilities } from "./queue";
 
 export async function resolveTeam(tx: Knex, project: Project, team: Proposal["team"]) {
   const members: Worker[] = await tx("runners").whereIn("name", project.team);
   const targets = new Map<string, string>();
   const profiles = new Map<string, WorkerInput>();
+  const caps = await liveCapabilities(tx);
   for (const profile of team) {
-    const { engine, model, displayName } = profile;
-    if (
-      engine !== "local" &&
-      !(await tx("runners")
-        .whereRaw("heartbeat > " + expired)
-        .whereRaw("capabilities -> ?::text @> ?::jsonb", [engine, JSON.stringify([model])])
-        .first())
-    )
+    const { engine, displayName } = profile;
+    if (engine !== "local" && (!caps || !available(caps, profile)))
       throw new WorkflowConflict("A proposed provider or model is unavailable. Refine the plan.");
     const existing = members.find((w) => w.displayName === displayName);
     if (!existing) await ensureName(tx, project.team, displayName);
@@ -45,11 +41,7 @@ export async function resolveTeam(tx: Knex, project: Project, team: Proposal["te
   return { targets, profiles };
 }
 async function checkPlan(tx: Knex, project: Project, plan: Proposal | Revision) {
-  const row = await tx("runners")
-    .whereRaw("heartbeat > " + expired)
-    .orderBy("heartbeat", "desc")
-    .first("capabilities");
-  const caps: Capabilities = row?.capabilities ?? { cli: [], api: [], roots: [] };
+  const caps: Capabilities = (await liveCapabilities(tx)) ?? { cli: [], api: [], roots: [] };
   const issue = validateTeam(plan, caps);
   if (issue) throw new WorkflowConflict(issue);
   if (plan.team.some((w) => w.engine !== "local") && !caps.roots?.includes(project.workspace))

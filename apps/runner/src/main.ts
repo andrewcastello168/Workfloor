@@ -11,8 +11,9 @@ import {
   type Job,
 } from "@workfloor/database";
 import { type Runner } from "@workfloor/shared";
+import { managed } from "./workspaces";
 import { code } from "./coding";
-import { execute } from "./execute";
+import { execute, isolatedCheck } from "./execute";
 import { configuration, promptJob } from "./providers";
 
 import { startControl } from "./connections";
@@ -41,6 +42,9 @@ async function processJob(job: Job, owner: string) {
     if (!root) return { status: "failed" as const, output: "Workspace unavailable on this runner." };
     if (job.kind === "prompt" && job.files.length) return await code(job, config, abort.signal);
     if (job.kind === "prompt") return await promptJob(job, config, abort.signal);
+    if (managed(job.workspace) && (job.kind === "types" || job.kind === "tests")) {
+      return await isolatedCheck(root, job.kind, abort.signal);
+    }
     return await execute(root, job.kind, abort.signal);
   } finally {
     clearInterval(timer);
@@ -74,6 +78,9 @@ console.log("Local execution ready for", config.roots.size, "workspace(s)");
 async function discover() {
   while (!stopping) {
     try {
+      await db("headquarters")
+        .where({ id: 1 })
+        .update({ heartbeat: db.fn.now(), capabilities: config.capabilities });
       await expireRequests(db);
       const projects: { team: string[] }[] = await db("projects").where({ archived: false }).select("team");
       const draining: string[] = await db("tasks").where({ status: "running" }).pluck("runner");

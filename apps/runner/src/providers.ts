@@ -1,3 +1,7 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { managed } from "./workspaces";
 import { spawn } from "node:child_process";
 import { accessSync, constants, realpathSync, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
@@ -192,6 +196,7 @@ function requestCLI(
   input: string,
   signal: AbortSignal,
   claude: boolean,
+  detached: boolean,
   effort?: Effort | null,
 ) {
   return new Promise<Result>((resolve, reject) => {
@@ -217,6 +222,7 @@ function requestCLI(
         : [
             "exec",
             "--ephemeral",
+            ...(detached ? ["--skip-git-repo-check"] : []),
             "--sandbox",
             "read-only",
             "--json",
@@ -311,7 +317,11 @@ export async function invoke(
     return { status: "failed", output: "Missing approval or unavailable workspace, provider or model." };
   const { key, anthropic, gateway } = config;
   const signal = AbortSignal.any([abort, AbortSignal.timeout(120000)]);
+  let scratch: string | undefined;
   try {
+    // Do not load provider configuration or tools from downloaded projects.
+    if ((engine === "cli" || engine === "claude") && managed(job.workspace))
+      scratch = await mkdtemp(join(tmpdir(), "wf-prompt-"));
     const result =
       engine === "custom"
         ? await chatCompletion(gateway!, model, input, signal).then(({ text, meter }) => answer(text, meter))
@@ -320,12 +330,13 @@ export async function invoke(
           : engine === "anthropic"
             ? await messages(model, input, anthropic!, signal)
             : await requestCLI(
-                root,
+                scratch ?? root,
                 engine === "claude" ? config.claude! : config.bin!,
                 model,
                 input,
                 signal,
                 engine === "claude",
+                !!scratch,
                 job.effort,
               );
     for (const secret of [key, anthropic, gateway?.key])
@@ -343,5 +354,7 @@ export async function invoke(
           ? message
           : "Provider request failed. Check the runner configuration.",
     };
+  } finally {
+    if (scratch) await rm(scratch, { recursive: true, force: true });
   }
 }

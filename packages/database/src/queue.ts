@@ -3,6 +3,21 @@ import type { Capabilities, Runner, TaskDetail, Run } from "@workfloor/shared";
 import { reconcile } from "./graph";
 
 export const expired = "now() - interval '15 seconds'";
+// The local runner can plan before the first project worker is assigned.
+// During upgrades an existing leased worker can still report capabilities.
+export async function liveCapabilities(db: Knex): Promise<Capabilities | undefined> {
+  const live = await db("headquarters")
+    .where({ id: 1 })
+    .whereRaw("heartbeat > " + expired)
+    .first("capabilities");
+  if (live) return live.capabilities;
+  return (
+    await db("runners")
+      .whereRaw("heartbeat > " + expired)
+      .orderBy("heartbeat", "desc")
+      .first("capabilities")
+  )?.capabilities;
+}
 export interface Job extends TaskDetail {
   workspace: string;
   previous: string;
