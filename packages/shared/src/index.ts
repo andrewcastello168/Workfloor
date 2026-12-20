@@ -81,6 +81,9 @@ export const teamChange = z.discriminatedUnion("action", [
 export type TeamChange = z.infer<typeof teamChange>;
 export interface Capabilities {
   coding?: boolean;
+  managed?: boolean;
+  publishing?: boolean;
+  verification?: boolean;
   planner?: Planner;
   cli: string[];
   api: string[];
@@ -105,7 +108,16 @@ export const projectInput = z.strictObject({
     .regex(/^[a-zA-Z0-9_-]{1,32}$/)
     .default("default"),
 });
-export type Project = z.infer<typeof projectInput> & { id: string; archived: boolean; team: Runner[] };
+export type Project = z.infer<typeof projectInput> & {
+  id: string;
+  archived: boolean;
+  team: Runner[];
+  lead: Coordinator;
+  source: "github" | "empty" | "local";
+  repository: string | null;
+  branch: string | null;
+  capacity: number;
+};
 export const taskInput = z.strictObject({
   kind: z.enum(Object.keys(templates) as (keyof typeof templates)[]),
   runner,
@@ -139,7 +151,7 @@ export const editResponse = z
       .max(4),
   })
   .refine((r) => editFiles.safeParse(r.files.map((f) => f.path)).success);
-const dependencies = z.array(z.number().int().positive()).max(8).optional();
+const dependencies = z.array(z.number().int().positive()).max(32).optional();
 function validGraph(steps: { dependsOn?: number[]; includePrevious: boolean }[]) {
   return steps.every(
     (s, i) =>
@@ -166,7 +178,7 @@ const stepInput = z
     s.kind === "prompt" ? s.prompt.length > 0 : !s.files?.length && !s.prompt && !s.includePrevious,
   );
 export const runInput = z
-  .strictObject({ projectId: z.uuid(), title, steps: z.array(stepInput).min(1).max(8) })
+  .strictObject({ projectId: z.uuid(), title, steps: z.array(stepInput).min(1).max(32) })
   .refine((r) => !r.steps[0]?.includePrevious && validGraph(r.steps));
 export type RunInput = z.infer<typeof runInput>;
 export type StepInput = RunInput["steps"][number];
@@ -198,6 +210,7 @@ export interface Task {
   outputTokens: number | null;
 }
 export interface TaskDetail extends Task {
+  publication?: string | null;
   effort?: Effort | null;
   retired: boolean;
   files: string[];
@@ -210,6 +223,7 @@ export interface TaskDetail extends Task {
   feedback: string;
 }
 export interface Run {
+  outcome?: "accepted" | "discarded" | null;
   version: number;
   id: string;
   projectId: string;
@@ -225,7 +239,23 @@ export interface Run {
   runner: Runner;
   kind: Task["kind"];
 }
+export const verification = z.strictObject({
+  id: z.uuid(),
+  commit: z.string().regex(/^[a-f0-9]{40}$/),
+  kind: z.enum(["tests", "types"]),
+  confirm: z.literal(true),
+});
 export interface RunDetail extends Run {
+  verifications?: {
+    id: number;
+    taskId: string;
+    commit: string;
+    kind: string;
+    output: string | null;
+    status: "running" | "completed" | "failed";
+    startedAt: string;
+    image: string;
+  }[];
   steps: TaskDetail[];
   events: { action: string; note: string; step: number; createdAt: string }[];
 }
@@ -242,6 +272,9 @@ export interface Usage {
   metered: number;
 }
 export interface Floor {
+  planning?: (string | null)[];
+  totals?: MeterTotals[];
+  director?: Coordinator;
   activity: {
     id: number;
     projectId: string;
@@ -253,6 +286,7 @@ export interface Floor {
     createdAt: string;
   }[];
   online: Runner[];
+  capabilities?: Capabilities;
   active: Task[];
   recent: Task[];
   queued: number;
@@ -299,7 +333,7 @@ export type Turn = Planner & {
   decision: Decision["decision"] | null;
   runId: string | null;
   id: number;
-  projectId: string;
+  projectId: string | null;
   message: string;
   reply: string;
   status: "queued" | "planning" | "answered" | "failed";
@@ -307,6 +341,7 @@ export type Turn = Planner & {
   outputTokens: number | null;
 };
 export interface Conversation {
+  coordinator?: Coordinator;
   turns: Turn[];
   planner?: Planner;
   usage: { input: string | null; output: string | null; reported: string };
@@ -326,8 +361,8 @@ export const proposalSchema = z
     title,
     objective: text.min(1).max(1000).optional(),
     warnings: z.array(text.min(1).max(400)).max(6).optional(),
-    team: z.array(workerInput).min(1).max(8),
-    steps: z.array(plannedStep).min(1).max(8),
+    team: z.array(workerInput).min(1).max(32),
+    steps: z.array(plannedStep).min(1).max(32),
   })
   .refine((p) => {
     const names = p.team.map((w) => w.displayName.toLowerCase());
@@ -348,8 +383,8 @@ export const proposalSchema = z
 export type Proposal = z.infer<typeof proposalSchema>;
 export const revisionSchema = z
   .strictObject({
-    team: z.array(workerInput).max(8),
-    remove: z.array(text.min(1).max(18)).max(8),
+    team: z.array(workerInput).max(32),
+    remove: z.array(text.min(1).max(18)).max(32),
     changes: z
       .array(
         z.strictObject({
@@ -469,3 +504,39 @@ export function validateTeam(plan: Proposal | Revision, c: Capabilities) {
     if (step.files?.length && !c.coding) return "Checkpoint editing is disabled.";
   }
 }
+
+export const coordinatorInput = z.strictObject({
+  displayName: text.min(1).max(18),
+  avatar: z.number().int().min(0).max(4),
+  planner: z.strictObject({ engine: z.enum(providers), model }).nullable(),
+  instructions: text.max(1500),
+});
+export type Coordinator = z.infer<typeof coordinatorInput>;
+export type Template = { id: string; profile: WorkerInput };
+export const repositoryName = z
+  .string()
+  .max(140)
+  .regex(/^[a-zA-Z0-9][a-zA-Z0-9-]{0,38}\/[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,99}$/)
+  .refine((v) => !v.toLowerCase().endsWith(".git") && !v.includes("..") && !v.endsWith("."));
+export const sourceInput = z.discriminatedUnion("source", [
+  projectInput.extend({ source: z.literal("local").default("local") }),
+  projectInput.omit({ workspace: true }).extend({ source: z.literal("empty") }),
+  projectInput.omit({ workspace: true }).extend({ source: z.literal("github"), repository: repositoryName }),
+]);
+export const publication = z.strictObject({
+  id: z.uuid(),
+  commit: z.string().regex(/^[a-f0-9]{40}$/),
+  repository: repositoryName,
+  confirm: z.literal(true),
+});
+export const deliveryDecision = z.strictObject({
+  decision: z.enum(["accepted", "discarded"]),
+  version: z.number().int().positive(),
+});
+export type Publication = z.infer<typeof publication>;
+export type MeterTotals = {
+  projectId: string | null;
+  tokens: string | null;
+  requests: string;
+  reported: string;
+};

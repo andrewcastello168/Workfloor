@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowUp, Sparkles } from "lucide-react";
+import { Send, Pencil } from "lucide-react";
 import {
   isFinished,
   type Run,
@@ -11,6 +11,7 @@ import {
 import { useQuery, useAction } from "@/lib/query";
 import { api } from "@/lib/live";
 import { PlanCard } from "./proposal";
+import { Avatar } from "./office";
 import { Button } from "./ui/button";
 
 export function Chat({
@@ -20,16 +21,20 @@ export function Chat({
   capabilities,
   message,
   setMessage,
+  edit,
+  profile,
 }: {
   message: string;
   setMessage: (s: string) => void;
   capabilities: Capabilities;
-  project: Project;
+  project?: Project;
+  edit: () => void;
+  profile: import("@workfloor/shared").Coordinator;
   runs: Run[];
   show: (id: string) => void;
 }) {
   const active = runs.filter((r) => !isFinished(r.status));
-  const path = "projects/" + project.id + "/chat";
+  const path = project ? "projects/" + project.id + "/chat" : "director/chat";
   const [version, refresh] = useState(0);
   const { data, error } = useQuery<Conversation>(path, version);
   const action = useAction();
@@ -53,27 +58,58 @@ export function Chat({
     }
   }, [last?.id, last?.status]);
   return (
-    <section className="conversation card" aria-label="Project conversation">
-      <div className="flex items-center gap-2">
-        <Sparkles size={18} className="text-primary" />
-        <h2>Planner</h2>
-        <small className="ml-auto truncate">
-          {planner
-            ? (planner.engine === "custom"
-                ? (capabilities.gateway?.name ?? "Custom API")
-                : engines[planner.engine]) +
-              " · " +
-              planner.model
-            : "Local checks"}
-        </small>
-      </div>
-      {!last && (
-        <div className="welcome">
-          <h2>What would you like to build?</h2>
-          <p>Describe your goal. Review the team and tasks before any work starts.</p>
-        </div>
+    <section className="conversation card" aria-label={project ? "Project conversation" : "Executive office"}>
+      {!project && (
+        <header>
+          <h2>Executive office</h2>
+          <span className={"standby " + (planner ? "ready" : "")}>
+            {planner ? "Available" : "Setup needed"}
+          </span>
+        </header>
       )}
+      <div className="lead-line">
+        <Avatar index={profile.avatar} size={39} />
+        <div>
+          <strong>{profile.displayName}</strong>
+          <small>
+            {project ? "Team Lead" : "AI Director"} ·{" "}
+            {planner
+              ? (planner.engine === "custom"
+                  ? (capabilities.gateway?.name ?? "Custom API")
+                  : engines[planner.engine]) +
+                " · " +
+                planner.model
+              : "Connect a model"}
+          </small>
+        </div>
+        <button aria-label={project ? "Edit Team Lead" : "Edit Director"} onClick={edit}>
+          <Pencil size={15} /> Edit
+        </button>
+      </div>
       <div ref={transcript} aria-live="polite" className="thread">
+        {!last && (
+          <div className="intro">
+            <p>
+              {project
+                ? project.name + " is ready. What would you like us to work on?"
+                : "I can summarize your projects, identify blockers and compare reported usage. Open a project to plan changes with its Team Lead."}
+            </p>
+            {(project
+              ? ["Inspect this workspace", "Plan Google OAuth", "Prepare launch content"]
+              : ["Summarize projects", "Check pending approvals", "Compare token usage"]
+            ).map((s) => (
+              <button
+                key={s}
+                onClick={() => {
+                  setMessage(s);
+                  document.querySelector<HTMLTextAreaElement>(".write textarea")?.focus();
+                }}
+              >
+                {s}
+              </button>
+            ))}
+          </div>
+        )}
         {data?.turns.map((turn) => (
           <article key={turn.id} ref={card?.id === turn.id ? pending : null} tabIndex={-1}>
             {turn.target && (
@@ -85,15 +121,17 @@ export function Chat({
             <p className={turn.status === "failed" ? "text-red-700" : ""}>
               {turn.reply || (turn.status === "queued" ? "Waiting for runner…" : "Planning…")}
             </p>
-            <PlanCard
-              turn={turn}
-              capabilities={capabilities}
-              after={last!.id}
-              project={project}
-              latest={card?.id === turn.id}
-              refresh={() => refresh((v) => v + 1)}
-              show={show}
-            />
+            {project && (
+              <PlanCard
+                turn={turn}
+                capabilities={capabilities}
+                after={last!.id}
+                project={project}
+                latest={card?.id === turn.id}
+                refresh={() => refresh((v) => v + 1)}
+                show={show}
+              />
+            )}
             {turn.inputTokens !== null && (
               <small>
                 {turn.inputTokens} input · {turn.outputTokens} output tokens
@@ -149,8 +187,12 @@ export function Chat({
         )}
         <div className="write">
           <textarea
-            aria-label="Message planner"
-            placeholder={active.length ? "Ask a question or suggest a change…" : "What should we work on?"}
+            aria-label={project ? "Message planner" : "Message Director"}
+            placeholder={
+              active.length
+                ? "Ask a question or suggest a change…"
+                : (project ? "Tell " : "Message ") + profile.displayName + "…"
+            }
             rows={1}
             maxLength={6000}
             disabled={action.busy}
@@ -169,14 +211,16 @@ export function Chat({
               disabled={!message.trim() || !!waiting || action.busy}
               size="icon"
             >
-              <ArrowUp />
+              <Send />
             </Button>
           )}
         </div>
         {planner ? (
           <small>
-            Sending shares recent chat, team and run summaries with the provider.{" "}
-            {planner.engine === "cli" && "Codex may read workspace files. "}
+            {project
+              ? "Shares chat, roles and run summaries. "
+              : "Shares project names, run summaries, usage and Director chat. "}
+            {project?.source === "local" && planner.engine === "cli" && "Codex may read workspace files. "}
             {planner.engine === "custom" &&
               capabilities.gateway &&
               "Destination · " + capabilities.gateway.base + ". "}
@@ -186,7 +230,7 @@ export function Chat({
           <div className="mt-3 grid gap-2">
             <Button disabled={!data}>Connect a planner</Button>
             <small>
-              Your draft stays in this tab while you connect a model. Use New run for local checks.
+              Your draft stays in this tab while you connect a model. Choose a planner in Settings.
             </small>
           </div>
         )}

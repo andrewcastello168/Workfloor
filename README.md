@@ -1,12 +1,12 @@
 # WORKFLOOR
 
-WORKFLOOR is a local, single-user app for planning work in project conversations. Open a project, describe the goal, check the proposed team and approve when ready. The local runner also supports checks without AI credentials.
+WORKFLOOR is a local, single-user app for coordinating project work. **Headquarters** brings your projects, recent runs and AI Director together. Open a project to plan with its Team Lead, review a proposed team, and approve the work. The separate runner supports local checks without AI credentials.
 
-![Projects landing page with the Workfloor office](docs/screenshots/projects.png)
+![Expanded project HQ with a Team Lead and individually selectable workers](docs/screenshots/expanded.png)
 
-[Mobile projects](docs/screenshots/mobile-projects.png) · [Connections](docs/screenshots/settings.png) · [Studio](docs/screenshots/studio.png) · [Edit a proposed worker](docs/screenshots/edit-worker.png)
+[Headquarters](docs/screenshots/headquarters.png) · [New workspace](docs/screenshots/starter.png) · [Projects](docs/screenshots/projects.png) · [Mobile HQ](docs/screenshots/mobile-hq.png) · [Mobile office](docs/screenshots/mobile-office.png) · [Team Lead chat](docs/screenshots/mobile-chat.png) · [GitHub import](docs/screenshots/public-workspace.png) · [Connections](docs/screenshots/settings.png) · [Approval](docs/screenshots/studio.png) · [Edit a proposed worker](docs/screenshots/edit-worker.png)
 
-These screenshots show a disposable test project and a deterministic test-only CLI. They do not demonstrate authentication with a live account or paid inference.
+Screenshots show disposable projects. The planner responses and example models come from a test-only CLI or provider fixture. The mobile HQ and GitHub import views show setup without credentials. See the [HQ guide](docs/headquarters.md) for provisioning, data boundaries, testing checkpoints and publishing draft PRs.
 
 ## Start locally
 
@@ -17,32 +17,32 @@ pnpm install --frozen-lockfile
 cp -n .env.example .env
 pnpm db:up
 pnpm db:migrate
-pnpm db:seed
+# Optional on a fresh database · pnpm db:seed
 pnpm dev
 ```
 
-Open **http://127.0.0.1:3000**. The optional seed queues six checks only when the task table is empty. Wait for **Connected** and four online desks. To check web, API and database connectivity together, run `curl -fsS http://127.0.0.1:3000/api/health`.
+Open **http://127.0.0.1:3000**. The optional seed queues six checks only when the task table is empty. The connection indicator tracks the API. Check the runner status inside a project. To check web, API and database connectivity together, run `curl -fsS http://127.0.0.1:3000/api/health`.
 
 Compose runs PostgreSQL 17 on loopback port 5432 using a named volume and development credentials. `pnpm db:up` waits for its health check. To use an existing PostgreSQL server, point `DATABASE_URL` in the root `.env` at a dedicated development database with table creation privileges and skip `db:up`. Press Ctrl+C to stop Turbo. `pnpm db:down` stops Compose and retains the data.
 
 ### From prompt to approval
 
-1. Open **Projects** and select a project or **New project**. Pick an existing Git checkout or local folder registered by the runner. For a fresh project, register a new empty directory. Creating the project record does not create a repository, clone from the network or isolate a shared directory.
+1. Ask the **AI Director** for a cross-project summary or open **Projects → New project**. Select an existing folder alias, a GitHub repository by owner/name, or an empty Git workspace. The latter two require a private directory configured via `WORKFLOOR_CHECKPOINTS`. Every new project has a Team Lead and starts with no assigned workers.
 2. In **Settings**, connect one provider, enable a compatible model and select the default AI planner. You can also draft a message first. Drafts stay in tab memory per project across navigation, disappear on reload and never send automatically.
 3. In the project's Studio, describe the goal. Answer clarifying questions, ask to change team composition or refine requirements. Open a proposed worker to edit role, avatar, instructions, runtime, model, supported reasoning effort and permissions. **Update proposal** adds a new card and invalidates the old one without contacting a provider.
 4. Review responsibilities, dependencies, warnings, scope and any file access. **Approve & start** is the execution boundary. The runner only executes ready tasks. Provider prompts require a separate step approval. No model call is made just to estimate usage.
-5. Open **Runs** inside the project for history and drill into a run for approvals, progress and results. **Workers** and **Usage** have a project filter. Return via **Open studio**. Use **Projects** to switch, edit, archive or restore.
+5. Open **Runs** inside the project for history, progress and results. Review the diff, optionally test a checkpoint, then accept, discard or request changes. Only accepted GitHub checkpoints can be published through a separate confirmation. **Usage** filters by project. **Workers** holds reusable templates.
 
 ### Try a local handoff
 
-1. Select **Projects → New project**. Pick a runner workspace. The project groups run history and usage. Projects with the same workspace share files.
+1. Open the default Workfloor project. For a new project, copy two roles under **Team → Manage team** first. This manual path works offline with local checks.
 2. Open a desk and select **New run**. Start with **Analyze project structure**. Add a second step, choose another worker and **Review Git changes**, then check **Require approval before this step**.
 3. Start the run. Expand the first result, enter a review note and approve or reject the second step. **Runs** supports search, status filters and pagination. **Run again** opens an editable copy using current worker settings.
 4. Check **Usage** for execution time, counts and available token totals by worker, engine and model. Archive finished projects from **Projects** and restore them under **Archived**. The default project stays available.
 
-A run contains one to eight steps. Manual steps default to a chain. Expand **Wait for** to change their dependencies. Migrated runs keep their original order. Plans and POST /api/runs can specify `dependsOn`, an array of earlier one-based step numbers. An empty array permits immediate execution. Steps with multiple parents wait for all of them. Failures cancel dependent work and leave independent branches running. Pause a queued run immediately or request a pause after the running step when more steps remain. Resume, undo a pending pause, or cancel the run. Cancellation is cooperative and cannot recall an external request already sent. Rejecting a gated step or cancelling a run stops outstanding work. The inspector retains intervention history.
+A run contains one to 32 steps. Manual steps default to a chain. Expand **Wait for** to change their dependencies. Migrated runs keep their original order. Plans and POST /api/runs can specify `dependsOn`, an array of earlier one-based step numbers. An empty array permits immediate execution. Steps with multiple parents wait for all of them. Failures cancel dependent work and leave independent branches running. Pause a queued run immediately or request a pause after the running step when more steps remain. Resume, undo a pending pause, or cancel the run. Cancellation is cooperative and cannot recall an external request already sent. Rejecting a gated step or cancelling a run stops outstanding work. The inspector retains intervention history.
 
-Open **Workers → Manage team** to add a new local specialist, assign an existing profile or remove an idle member. Projects start with four assigned workers. Membership, pending reviews, runs and usage are scoped to a project. A worker deliberately assigned to multiple projects shares profile defaults and desk availability. Different projects can create independent workers with the same display name. Worker names must be unique within each team. The starter profiles are shared. Proposal edits apply to the pending assignment and leave existing profile defaults unchanged. A new name that does not identify a team member creates a new profile on approval. The runner discovers membership changes automatically. Each project supports 1–32 members. Unfinished responsibilities block removal. Historical results stay attached to the original worker. Use the office controls to zoom, pan, expand or switch lighting. **Settings** controls animation. Lighting, motion and the selected project persist in the browser.
+Under **Workers**, create and edit reusable role templates. Use **Team → Manage team** inside a project to copy a template, create a specialist or retire a member. Click a character to edit their project settings. A template edit leaves existing copies unchanged. Editing an older shared worker in a project creates a private copy once its outstanding work finishes. The Team Lead remains when the last worker leaves. Teams support up to 32 workers plus their lead. Historical results retain their original identity.
 
 ## Execution and trust
 
@@ -50,7 +50,7 @@ Keep this app on loopback and use trusted checkouts only. It has no user authent
 
 ### Local checks
 
-The runner has six fixed actions for TypeScript checks, unit tests, dependency reports, source counts, TODO scans and Git status. No browser-supplied shell commands are accepted. Type checking, tests and dependency reports expect the WORKFLOOR monorepo layout with dependencies installed and shared packages built. Commands have a two-minute timeout each. Stored output is limited to 32,768 characters per step.
+The runner has six fixed actions for TypeScript checks, unit tests, dependency reports, source counts, TODO scans and Git status. No browser-supplied shell commands are accepted. Local type checking and tests expect the WORKFLOOR monorepo layout with dependencies installed and shared packages built. Commands have a two-minute timeout each. Stored output is limited to 32,768 characters per step. Dependency reports inspect the root and supported monorepo manifests. Managed workspaces require a [trusted Docker image](docs/headquarters.md#testing-an-isolated-commit) for executable checks.
 
 The reserved `default` alias maps to the checkout or `WORKFLOOR_ROOT`. Add other existing, trusted absolute directories with `WORKFLOOR_WORKSPACES` as shown in [.env.example](.env.example). Restart the runner after changes. The browser selects aliases at project creation and cannot provide filesystem paths.
 
@@ -100,7 +100,7 @@ Each desk processes one step at a time. Independent tasks can progress concurren
 
 ### Upgrade an existing checkout
 
-Back up the database and stop old services first. Run `pnpm install --frozen-lockfile` and `pnpm db:migrate` before restarting. Migration `002_workflows` creates projects, runs, worker settings and interventions. It maps each existing task to a one-step run in the default project, keeping its ID and output. Reseeding is unnecessary. Migration 010 adds runtime support, per-task identity and reasoning snapshots, worker permissions, saved preferences and project-scoped name checks. Downgrading is guarded when it would lose these settings or historical identities.
+Back up the database and stop old services first. Run `pnpm install --frozen-lockfile` and `pnpm db:migrate` before restarting. Migration `002_workflows` creates projects, runs, worker settings and interventions. It maps each existing task to a one-step run in the default project, keeping its ID and output. Reseeding is unnecessary. Migration 010 adds runtime support, per-task identity and reasoning snapshots, worker permissions, saved preferences and project-scoped name checks. Downgrading is guarded when it would lose these settings or historical identities. Migration 012 preserves all memberships, projects, runs and conversations. It provisions the Director, each project's lead, role templates and a persistent record of reviews, checks and publication. Back up the checkpoint directory alongside PostgreSQL.
 
 `pnpm db:rollback` undoes the latest Knex batch. It can remove all tables on a fresh installation. Reverting the workflow migration discards workflow metadata and is blocked while prompt tasks exist. Prefer restoring a backup for a full downgrade.
 
@@ -112,6 +112,12 @@ The paths below use the web proxy. For a direct local NestJS client, omit `/api`
 | --- | --- | --- |
 | GET | `/api/health`, `/api/floor` | Readiness and office snapshot |
 | GET, POST | `/api/setup` | Local runner connection status, session credentials, model enablement and planner selection |
+| GET, POST | `/api/director/chat` | Executive summaries, with a separate history |
+| PATCH | `/api/coordinators/:id` | Configure the Director (`director`) or Team Lead (project UUID) |
+| GET, POST, PATCH | `/api/templates`, `/api/templates/:id` | List, create and edit reusable worker templates |
+| PATCH | `/api/projects/:id/workers/:name` | Edit a project member |
+| POST | `/api/runs/:id/review` | Accept or discard one completed version |
+| POST | `/api/verify`, `/api/publish` | Request a specific checkpoint check or confirm a draft PR |
 | GET, POST | `/api/projects/:id/chat` | Conversation history and planning requests |
 | POST | `/api/projects/:id/refine-worker`, `/api/projects/:id/decision` | Replace one proposed profile or resolve the latest pending card |
 | WebSocket | `/api/events` | Live snapshots |
@@ -148,11 +154,11 @@ For a production smoke test, stop `pnpm dev`, run `pnpm build` and launch the th
 
 ## Project conversation
 
-Select a planner in Settings or set `WORKFLOOR_PLANNER=<engine>/<model>` on the runner before first launch. No manual worker configuration is required. The Send button authorizes a planning request to the displayed provider. Each request includes the message, project name and description, team profiles, up to eight answered turns (including proposal content and decisions), active run summaries and a summary of the most recently completed run in that project. Codex can also read the selected checkout. Keep private data out of these inputs. The office shows the latest 50 turns. A planner without credentials stays unavailable, and local checks remain accessible through **New run**. Requests time out after two minutes. Interrupted requests are never retried automatically.
+Select a planner in Settings or set `WORKFLOOR_PLANNER=<engine>/<model>` on the runner before first launch. No manual worker configuration is required. The Send button authorizes a planning request to the displayed provider. Each request includes the message, project name and description, lead, team profiles, up to 64 role templates, up to eight answered turns (including proposal content and decisions), active run summaries and a summary of the most recently completed run in that project. Codex can also read trusted local checkouts. Provider processes start outside newly provisioned and imported repositories. Keep private data out of these inputs. The office shows the latest 50 turns. A planner without credentials stays unavailable, and local checks remain accessible to project members through **New run**. Requests time out after two minutes. Interrupted requests are never retried automatically.
 
 ### One chat per project
 
-Start with a message in **Planner**. The same text box handles questions, plans and changes while work is running.
+Start with a message in **Team Lead**. The same text box handles questions, plans and changes while work is running.
 
 | What you send | What to expect |
 | --- | --- |
@@ -171,9 +177,9 @@ The planner can ask questions or return a typed plan. Review the proposed profil
 
 ## Isolated coding
 
-Editing is off by default. Create a private directory outside all trusted checkouts and set `WORKFLOOR_CHECKPOINTS` to its absolute path on the runner. The planner can then request a prompt with `files` listing up to four explicit, small JS/TS, CSS, Markdown or HTML paths. The plan and step gate disclose the scope. Approval shares those file contents from committed HEAD with the selected provider. Codex can also read the isolated clone. Review the files for private content first.
+Editing is off by default. Create a private directory outside all trusted checkouts and set `WORKFLOOR_CHECKPOINTS` to its absolute path on the runner. The planner can then request a prompt with `files` listing up to four explicit, small JS/TS, CSS, Markdown or HTML paths. The plan and step gate disclose the scope. Approval shares those file contents from committed HEAD with the selected provider. Codex can also read the isolated clone for trusted local projects. Review the files for private content first.
 
-Each coding task uses its own full local Git clone, excludes uncommitted changes and disconnects the origin. Only listed paths in existing directories can be created or replaced. The runner validates generated JSON, rejects traversal and symlinks, commits changes locally and records the commit, folder and diff. It never executes generated files, merges or pushes. Inspect with `git -C "$WORKFLOOR_CHECKPOINTS/<task-id>" show HEAD`. Follow-up tasks start from source HEAD. Integrate any accepted edits manually after review. Keep these private folders backed up, including interrupted attempts. A clone provides file isolation for trusted repositories, not an OS sandbox.
+Each coding task uses its own full local Git clone, excludes uncommitted changes and disconnects the origin. Only listed paths in existing directories can be created or replaced. The runner validates generated JSON, rejects traversal and symlinks, commits changes locally and records the commit, folder and diff. Testing and publishing require separate user actions. Inspect with `git -C "$WORKFLOOR_CHECKPOINTS/<task-id>" show HEAD`. Follow-up tasks start from source HEAD. Integrate accepted edits manually or [publish a draft PR](docs/headquarters.md#publishing-a-draft-pr) from a GitHub project. Keep these private folders backed up, including interrupted attempts. A clone provides file isolation for trusted repositories, not an OS sandbox.
 
 ## Changing an active run
 
@@ -183,11 +189,13 @@ A revision may add members, change future task roles and models, replace queued 
 
 ## Live office
 
-**Loft** fits four desks on two levels, with the team’s tasks and approvals one tap away at the round meeting table. Tap a pending approval to open its run for review. The table never approves work. Tap an idle worker to open the profile. Tap the sleeping cat for a small reaction. **Classic** keeps the original horizontal office. The layout preference stays in the browser and is shared by project previews. Switching layouts resets zoom and leaves tasks, approvals and assignments unchanged.
+The primary HQ uses the supplied pixel artwork with interactive characters driven by live execution events. It grows at six and ten people, including the Team Lead. A second floor holds people beyond twenty. Tap a worker for their current assignment, runtime and reported usage. Scroll or zoom the scene independently on small screens. **Settings** controls animation.
+
+Choose **Loft / Classic** for the original PixiJS office. **Loft** fits four desks on two levels, with the team’s tasks and approvals one tap away at the round meeting table. Tap a pending approval to open its run for review. The table never approves work. Tap an idle worker to open the profile. Tap the sleeping cat for a small reaction. **Classic** keeps the original horizontal office. The layout preference stays in the browser and is shared by project previews. Switching layouts resets zoom and leaves tasks, approvals and assignments unchanged.
 
 [Mobile loft](docs/screenshots/loft-mobile.png) · [Night view](docs/screenshots/loft-night.png)
 
-The office follows the selected project. Switch rooms above the desks for teams larger than four. Workers finishing an assignment after removal stay visible until they finish. The activity strip opens a history of task starts, completions, failures, approvals and handoffs. Migration 009 logs transitions in the same database transaction as the task update. The office shows up to 24 project events from the latest 128 workspace events. The typing animation requires a running task and an online desk. Fast tasks can complete between frames and still appear in the activity history.
+The office follows the selected project. In Loft or Classic, switch rooms above the desks for teams larger than four. Workers finishing an assignment after removal stay visible until they finish. The activity strip opens a history of task starts, completions, failures, approvals and handoffs. Migration 009 logs transitions in the same database transaction as the task update. The office shows up to 24 project events from the latest 128 workspace events. The typing animation requires a running task and an online desk. Fast tasks can complete between frames and still appear in the activity history.
 
 ### Full isolated system check
 

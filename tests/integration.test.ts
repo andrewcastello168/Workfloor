@@ -442,6 +442,7 @@ test("automatic context isolates projects, excludes task contents and separates 
   const result = await nextMessage(db, planner);
   assert.ok(result);
   const { context, targets } = result;
+  assert.ok(context.activeRuns);
   assert.deepEqual(
     context.activeRuns.map((r) => r.id),
     [waiting.runId],
@@ -689,4 +690,149 @@ test("custom API credentials stay in memory and cannot reroute an approved model
   const restart = await settings(db, configuration(process.cwd(), env), env, async () => [id]);
   assert.equal((await restart()).capabilities.planner, undefined);
   assert.equal((await restart({ action: "gateway", gateway, key })).capabilities.planner?.model, id);
+});
+
+test("Director consumes aggregate metadata only, uses a separate planner and cannot attach a revision", async (t) => {
+  const db = await database(t);
+  await db.migrate.latest();
+  const lead = { engine: "cli" as const, model: "lead" },
+    director = { engine: "api" as const, model: "executive" };
+  await db("headquarters").update({
+    heartbeat: db.fn.now(),
+    capabilities: { planner: lead, cli: ["lead"], api: ["executive"] },
+  });
+  const profile = (await db("headquarters").first()).lead;
+  await db("headquarters").update({ lead: { ...profile, planner: director } });
+  await db("turns").insert({
+    projectId: defaultProject,
+    ...lead,
+    message: "private prompt",
+    reply: "sensitive",
+    status: "answered",
+    inputTokens: 31,
+    outputTokens: 9,
+  });
+  await assert.rejects(
+    sendMessage(db, null, { ...director, after: 0, message: "revise", targetId: randomUUID() }),
+  );
+  await assert.rejects(sendMessage(db, null, { ...lead, after: 0, message: "hello" }));
+  await sendMessage(db, null, { ...director, after: 0, message: "status" });
+  assert.equal(await nextMessage(db, lead), undefined);
+  const item = await nextMessage(db, [lead, director]);
+  assert.ok(item);
+  assert.doesNotMatch(JSON.stringify(item.context), /private prompt|sensitive/);
+  assert.equal(item.context.usage?.[0].tokens, "40");
+  await assert.rejects(db("turns").whereNull("projectId").update({ proposal: {} }));
+  assert.equal((await conversation(db, null)).turns.length, 1);
+  assert.equal((await conversation(db, defaultProject)).planner?.model, "lead");
+});
+test("empty Git workspaces persist, review is final and draft publication requires an accepted GitHub checkpoint", async (t) => {
+  const db = await database(t);
+  await db.migrate.latest();
+  const { configuration } = await import("../apps/runner/src/providers.js");
+  const { publish, provision, restore } = await import("../apps/runner/src/workspaces.js");
+  const { recordReview } = await import("@workfloor/database");
+  const { mkdtemp, rm, writeFile } = await import("node:fs/promises");
+  const { execFileSync } = await import("node:child_process");
+  const { tmpdir } = await import("node:os");
+  const storage = await mkdtemp(tmpdir() + "/hq-");
+  t.after(() => rm(storage, { recursive: true, force: true }));
+  const config = configuration(process.cwd(), { WORKFLOOR_CHECKPOINTS: storage });
+  await assert.rejects(provision(db, config, { name: "Unsafe", source: "github", repository: "../.ssh" }));
+  const p = await provision(db, config, { name: "New", source: "empty" });
+  assert.equal(p.team.length, 0);
+  assert.equal(p.lead.displayName, "Alex");
+  const restarted = configuration(process.cwd(), { WORKFLOOR_CHECKPOINTS: storage });
+  await restore(db, restarted);
+  assert.equal(restarted.roots.get(p.workspace), config.roots.get(p.workspace));
+  const run = await enqueue(db, { runner: "Nova", kind: "overview" });
+  await assert.rejects(recordReview(db, run.runId, 1, "accepted"));
+  const owner = randomUUID();
+  await claim(db, "Nova", owner);
+  await finish(db, "Nova", owner, run.id, completed);
+  const cwd = storage + "/" + run.id;
+  const git = (...args: string[]) =>
+    execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@localhost", ...args], {
+      cwd,
+      encoding: "utf8",
+    }).trimEnd();
+  execFileSync("git", ["clone", "-q", config.roots.get(p.workspace)!, cwd]);
+  const base = git("rev-parse", "HEAD");
+  await writeFile(cwd + "/review.ts", "export const n=1;\n");
+  git("add", "review.ts");
+  git("commit", "-qm", "test");
+  const commit = git("rev-parse", "HEAD");
+  const repository = "example/test";
+  const request = { id: run.id, commit, repository, confirm: true as const };
+  const receipt = "https://github.com/example/test/pull/17";
+  let calls = 0;
+  const send = async () => {
+    calls++;
+    return receipt;
+  };
+  await assert.rejects(publish(db, config, request, send));
+  await db("runs").where({ id: run.runId }).update({ projectId: p.id, workspace: p.workspace });
+  await db("projects").where({ id: p.id }).update({ repository, source: "github" });
+  await db("tasks")
+    .where({ id: run.id })
+    .update({
+      kind: "prompt",
+      approvedAt: db.fn.now(),
+      checkpoint: { base, commit, folder: run.id },
+      files: ["review.ts"],
+      output: git("diff", base, commit),
+    });
+  config.capabilities.publishing = true;
+  await assert.rejects(publish(db, config, request, send));
+  const [verification] = await db("verifications")
+    .insert({ taskId: run.id, kind: "tests", commit, image: "fixture", status: "running" })
+    .returning("*");
+  await assert.rejects(recordReview(db, run.runId, 1, "accepted"), WorkflowConflict);
+  await db("verifications").where({ id: verification.id }).update({ status: "failed", output: "fixture" });
+  await recordReview(db, run.runId, 1, "accepted");
+  await assert.rejects(recordReview(db, run.runId, 1, "discarded"));
+  await assert.rejects(publish(db, config, { ...request, repository: "other/project" }, send));
+  await assert.rejects(publish(db, config, { ...request, commit: base }, send));
+  await db("tasks").where({ id: run.id }).update({ output: "truncated" });
+  await assert.rejects(publish(db, config, request, send));
+  await db("tasks")
+    .where({ id: run.id })
+    .update({ output: git("diff", base, commit) });
+  assert.equal(
+    (
+      await publish(db, config, request, async (options) => {
+        assert.match(options.description, /tests · failed/);
+        return send();
+      })
+    ).url,
+    receipt,
+  );
+  assert.equal((await publish(db, config, request, send)).url, receipt);
+  assert.equal(calls, 1);
+});
+test("planning does not require a worker and editing a shared legacy membership is project-local", async (t) => {
+  const db = await database(t);
+  await db.migrate.latest();
+  const { configureProfile, editMember } = await import("@workfloor/database");
+  const [p] = await db("projects")
+    .insert({ name: "Lead only", workspace: "default", team: [] })
+    .returning("*");
+  const planner = { engine: "api" as const, model: "example" };
+  const capabilities = { api: ["example"], cli: [], roots: ["default"], planner };
+  await db("headquarters").update({ capabilities, heartbeat: db.fn.now() });
+  assert.deepEqual((await snapshot(db)).online, []);
+  await sendMessage(db, p.id, { ...planner, after: 0, message: "Begin" });
+  assert.equal((await nextMessage(db, planner))?.turn.projectId, p.id);
+  await assert.rejects(changeTeam(db, p.id, { action: "add", worker: "Nova" }), WorkflowConflict);
+  await db("projects")
+    .where({ id: p.id })
+    .update({ team: ["Nova"] });
+  const profile = { ...planner, displayName: "Expert", role: "Analyst", avatar: 0, instructions: "" };
+  await assert.rejects(configureProfile(db, "Nova", profile), WorkflowConflict);
+  const fork = await editMember(db, p.id, "Nova", profile);
+  assert.notEqual(fork.name, "Nova");
+  assert.deepEqual((await db("projects").where({ id: p.id }).first()).team, [fork.name]);
+  assert.equal((await db("runners").where({ name: "Nova" }).first()).displayName, "Nova");
+  await db("headquarters").update({ heartbeat: null });
+  assert.equal((await conversation(db, p.id)).planner, undefined);
 });

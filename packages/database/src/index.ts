@@ -3,7 +3,8 @@ import path from "node:path";
 import knex, { type Knex } from "knex";
 import { finished } from "@workfloor/shared";
 import { listRuns } from "./workflows";
-import { expired } from "./queue";
+import { totals, coordinator } from "./chat";
+import { expired, liveCapabilities } from "./queue";
 export * from "./workflows";
 export * from "./queue";
 export * from "./teams";
@@ -79,6 +80,10 @@ export async function snapshot(db: Knex) {
         .whereIn("runs.status", [...finished])
         .limit(100);
       return {
+        planning: await tx("turns").where({ status: "planning" }).pluck("projectId"),
+        director: await coordinator(tx, null),
+        capabilities: await liveCapabilities(tx),
+        totals: await totals(tx),
         online,
         active,
         recent,

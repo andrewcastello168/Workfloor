@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
-import { readdir, readFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { readdir, readFile, lstat } from "node:fs/promises";
 import path from "node:path";
 import { type Kind } from "@workfloor/shared";
 
@@ -71,17 +72,28 @@ async function run(root: string, kind: Kind, signal: AbortSignal): Promise<strin
       return await command(signal, root, "git", ["--no-optional-locks", "status", "--short", "--branch"]);
     case "dependencies": {
       const list = [];
-      for (const workspace of workspaces) {
+      for (const workspace of [".", ...workspaces]) {
+        let dir = root;
+        for (const segment of workspace.split("/")) {
+          dir = path.join(dir, segment);
+          if (!(await lstat(dir).catch(() => null))?.isDirectory()) {
+            dir = "";
+            break;
+          }
+        }
+        if (!dir || !(await lstat(path.join(dir, "package.json")).catch(() => null))?.isFile()) continue;
         const file = await readFile(path.join(root, workspace, "package.json"), "utf8");
         const manifest = JSON.parse(file);
         list.push(
           [
             manifest.name,
-            ...Object.entries(manifest.dependencies).map(([name, version]) => "  " + name + "  " + version),
+            ...Object.entries(manifest.dependencies ?? {}).map(
+              ([name, version]) => "  " + name + "  " + version,
+            ),
           ].join("\n"),
         );
       }
-      return list.join("\n\n");
+      return list.join("\n\n") || "No supported package manifests found.";
     }
     case "overview": {
       const files = await sources(root, signal);
@@ -113,5 +125,46 @@ export async function execute(root: string, kind: Kind, signal: AbortSignal = ne
     return { status: "completed" as const, output: output.slice(0, maxOutput) };
   } catch (error) {
     return { status: "failed" as const, output: String(error).slice(0, maxOutput) };
+  }
+}
+
+// Managed repositories may contain untrusted code. Only a local, explicitly
+// configured image may run checks. No host credentials, network or writable mount.
+export async function isolatedCheck(root: string, kind: "types" | "tests", signal: AbortSignal) {
+  const image = process.env.WORKFLOOR_CHECK_IMAGE;
+  if (!image || !/^[-a-z0-9][a-z0-9._:/@-]+$/.test(image) || image.startsWith("-") || root.includes(","))
+    return {
+      status: "failed" as const,
+      output: "Managed checks require an installed WORKFLOOR_CHECK_IMAGE on the Docker runner.",
+    };
+  const name = "wf-" + randomUUID();
+  try {
+    const output = await command(signal, root, "docker", [
+      "run",
+      "--name",
+      name,
+      "--rm",
+      "--pull=never",
+      "--network=none",
+      "--read-only",
+      "--user=" + (process.getuid?.() || 1000) + ":" + (process.getgid?.() || 1000),
+      "--cap-drop=ALL",
+      "--security-opt=no-new-privileges",
+      "--memory=768m",
+      "--cpus=1",
+      "--pids-limit=128",
+      "--tmpfs=/tmp:rw,nosuid,size=192m",
+      "--mount",
+      "type=bind,src=" + root + ",dst=/src,readonly",
+      "-w",
+      "/src",
+      image,
+      kind,
+    ]);
+    return { status: "completed" as const, output };
+  } catch (error) {
+    return { status: "failed" as const, output: String(error).slice(-maxOutput) };
+  } finally {
+    await command(new AbortController().signal, root, "docker", ["stop", "--time=1", name]).catch(() => {});
   }
 }

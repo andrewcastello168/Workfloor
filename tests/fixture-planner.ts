@@ -19,6 +19,7 @@ const selected =
   request.target ??
   (active.length === 1 ? active[0] : active.find((r: { title: string }) => r.title === request.message));
 function respond() {
+  if (request.director) return "Director fixture received " + request.projects.length + " projects.";
   if (request.message === "What happens next?")
     return { reply: "Waiting for your approval.", proposal: null };
   if (request.message === "Transfer to Atlas" && active.length > 1)
@@ -100,6 +101,9 @@ function respond() {
 }
 const answer = respond();
 console.log(
-  JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: JSON.stringify(answer) } }),
+  JSON.stringify({
+    type: "item.completed",
+    item: { type: "agent_message", text: typeof answer === "string" ? answer : JSON.stringify(answer) },
+  }),
 );
 console.log(JSON.stringify({ type: "turn.completed" }));

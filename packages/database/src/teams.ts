@@ -8,7 +8,7 @@ import {
   type Worker,
   type TeamChange,
 } from "@workfloor/shared";
-import { expired } from "./queue";
+import { liveCapabilities } from "./queue";
 import { WorkflowConflict } from "./workflows";
 
 // Serialize changes that affect name resolution. Runner UUIDs remain stable.
@@ -32,6 +32,7 @@ export function configureProfile(db: Knex, name: string, profile: WorkerInput) {
     const groups: { team: string[] }[] = await tx("projects")
       .whereRaw("? = ANY(team)", [name])
       .select("team");
+    if (groups.length > 1) throw new WorkflowConflict("Edit shared profiles within a project.");
     const peers = groups.flatMap((group) => group.team);
     if (runners.some((r) => r === name)) peers.push(...runners);
     await ensureName(
@@ -45,11 +46,8 @@ export function configureProfile(db: Knex, name: string, profile: WorkerInput) {
 
 export async function addProfile(tx: Knex, profile: WorkerInput) {
   if (profile.engine !== "local") {
-    const online = await tx("runners")
-      .whereRaw("heartbeat > " + expired)
-      .orderBy("heartbeat", "desc")
-      .first("capabilities");
-    if (!online || !available(online.capabilities, profile))
+    const online = await liveCapabilities(tx);
+    if (!online || !available(online, profile))
       throw new WorkflowConflict("Select a model available on this runner.");
   }
   const [worker] = await tx("runners")
@@ -65,8 +63,7 @@ export async function changeTeam(db: Knex, projectId: string, change: TeamChange
     if (!project || project.archived) throw new WorkflowConflict("Select an active project.");
     const team = project.team;
     if (change.action === "remove") {
-      if (!team.includes(change.worker) || team.length === 1)
-        throw new WorkflowConflict("Keep at least one worker on the project.");
+      if (!team.includes(change.worker)) throw new WorkflowConflict("Select a member of this project.");
       const pending = await tx("tasks")
         .join("runs", "runs.id", "tasks.runId")
         .where({ "runs.projectId": projectId, runner: change.worker })
@@ -84,10 +81,53 @@ export async function changeTeam(db: Knex, projectId: string, change: TeamChange
           ? await addProfile(tx, change.profile)
           : await tx("runners").where({ name: change.worker }).first();
       if (!worker || team.includes(worker.name)) throw new WorkflowConflict("Select an available worker.");
+      if (
+        change.action === "add" &&
+        (await tx("projects").whereRaw("? = any(team)", [worker.name]).first("id"))
+      )
+        throw new WorkflowConflict("Copy a template to create a separate project worker.");
       await ensureName(tx, team, worker.displayName);
       team.push(worker.name);
     }
     await tx("projects").where({ id: projectId }).update({ team });
     return project;
+  });
+}
+
+// Legacy projects could reference one shared runner. Keep its historical id and
+// fork only the edited membership after unfinished assignments have drained.
+export async function editMember(db: Knex, projectId: string, name: string, profile: WorkerInput) {
+  return db.transaction(async (tx) => {
+    await lockNames(tx);
+    const project = await tx("projects").where({ id: projectId, archived: false }).forUpdate().first();
+    if (!project?.team.includes(name)) throw new WorkflowConflict("Select a current member.");
+    if (await tx("projects").whereNot({ id: projectId }).whereRaw("?=any(team)", [name]).first()) {
+      if (
+        await tx("tasks")
+          .join("runs", "tasks.runId", "runs.id")
+          .where({ "runs.projectId": projectId, runner: name })
+          .whereIn("tasks.status", ["queued", "running"])
+          .first()
+      )
+        throw new WorkflowConflict(
+          "Finish or transfer outstanding work before separating this legacy profile.",
+        );
+      await ensureName(
+        tx,
+        project.team.filter((id: string) => id !== name),
+        profile.displayName,
+      );
+      const next = await addProfile(tx, profile);
+      await tx("projects")
+        .where({ id: projectId })
+        .update({ team: project.team.map((id: string) => (id === name ? next.name : id)) });
+      return next;
+    }
+    if (profile.engine !== "local") {
+      const online = await liveCapabilities(tx);
+      if (!online || !available(online, profile)) throw new WorkflowConflict("Select an available model.");
+    }
+    await configureProfile(tx, name, profile);
+    return tx("runners").where({ name }).first();
   });
 }

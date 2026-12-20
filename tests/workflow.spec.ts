@@ -15,6 +15,7 @@ test("assign a check at a desk and receive its persisted output over WebSocket",
       socket.on("framereceived", ({ payload }) => frames.push(payload.toString()));
   });
   await office(page);
+  await page.getByRole("button", { name: "Loft / Classic" }).click();
   const canvas = page.getByLabel("Live pixel office");
   await expect
     .poll(() =>
@@ -77,25 +78,28 @@ test("reject unsafe arguments, model overrides and foreign origins", async ({ re
 test("mobile zoom, day and night, reduced motion and expansion", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 780 });
   await office(page);
+  await page.getByRole("button", { name: "Loft / Classic" }).click();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375);
   await page.getByRole("button", { name: "Zoom in" }).click();
   await expect(page.getByRole("button", { name: "Reset zoom" })).toHaveText("125%");
   await page.getByRole("button", { name: "Switch to night" }).click();
   await page.getByRole("button", { name: "Expand office" }).click();
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page.getByRole("checkbox").uncheck();
   await page.getByRole("button", { name: "Open studio" }).click();
   await page.reload();
+  await page.getByRole("button", { name: "Loft / Classic" }).click();
   await expect(page.getByRole("status")).toHaveText("Connected");
   await expect(page.getByRole("button", { name: "Switch to day" })).toBeVisible();
-  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
   await expect(page.getByRole("checkbox")).not.toBeChecked();
 });
 
 test("Loft on mobile shows every desk, lets you pet the cat and remembers Classic", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 820 });
   await office(page);
+  await page.getByRole("button", { name: "Loft / Classic" }).click();
   const canvas = page.getByLabel("Live pixel office");
   const view = page.locator(".office-shell");
   const button = (name: string) => page.getByRole("button", { name, exact: true });
@@ -127,6 +131,7 @@ test("Loft on mobile shows every desk, lets you pet the cat and remembers Classi
   await button("Classic").click();
   await expect(canvas).toHaveAttribute("width", "640");
   await page.reload();
+  await page.getByRole("button", { name: "Loft / Classic" }).click();
   await expect(button("Classic")).toHaveAttribute("aria-pressed", "true");
   await button("Loft").click();
   await expect(canvas).toHaveAttribute("width", "480");
@@ -160,6 +165,7 @@ test("the meeting table opens the selected waiting approval without applying eit
       runs.push(await response.json());
     }
     await office(page);
+    await page.getByRole("button", { name: "Loft / Classic" }).click();
     await expect(page.locator(".meeting")).toContainText("2");
     await page.locator(".meeting").click();
     const list = page.locator(".desk-list button");
@@ -184,6 +190,7 @@ test("customize a worker and persist its appearance, role and available model", 
   const button = (value: string) => page.getByRole("button", { name: value, exact: true });
   try {
     await office(page);
+    await page.getByRole("button", { name: "Loft / Classic" }).click();
     await page.locator(".nametag").first().click();
     await page.getByText("Customize worker", { exact: false }).first().click();
     await page.getByLabel("Name", { exact: true }).fill(displayName);
@@ -206,6 +213,7 @@ test("customize a worker and persist its appearance, role and available model", 
       await button("Save changes").click();
       await expect(page.getByRole("dialog")).toBeHidden();
       await page.reload();
+      await page.getByRole("button", { name: "Loft / Classic" }).click();
       await expect(button(displayName)).toBeVisible();
       const saved = await (await request.get("/api/workers/" + name)).json();
       expect(saved.avatar).toBe(4);
@@ -243,11 +251,19 @@ test("create a project, review a two-worker handoff, inspect usage, reject a rer
   await page.getByLabel("Project name").fill(name);
   await button("Create project").click();
   await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
+  await button("Team").click();
+  for (const displayName of ["Nova", "Sage"]) {
+    await button("Manage team").click();
+    await page.getByLabel("Name", { exact: true }).fill(displayName);
+    await page.getByLabel("Role", { exact: true }).fill("Developer");
+    await button("Create worker").click();
+    await expect(page.locator(".worker-grid")).toContainText(displayName);
+  }
   await button("New run").click();
   await page.getByLabel("Run name").fill("Workspace audit");
-  await page.getByRole("combobox", { name: "Worker", exact: true }).selectOption("Nova");
+  await page.getByRole("combobox", { name: "Worker", exact: true }).selectOption({ label: "Nova" });
   await button("Add step").click();
-  await page.getByRole("combobox", { name: "Worker", exact: true }).last().selectOption("Sage");
+  await page.getByRole("combobox", { name: "Worker", exact: true }).last().selectOption({ label: "Sage" });
   await page.getByRole("combobox", { name: "Action", exact: true }).last().selectOption("git");
   await page.getByRole("checkbox").last().check();
   await button("Start run").click();
@@ -274,17 +290,16 @@ test("add a project worker, execute a check and retire the membership", async ({
   await office(page);
   const button = (name: string) => page.getByRole("button", { name, exact: true });
   const name = "Ivy" + randomUUID().slice(0, 5);
-  await button("Workers").click();
+  await button("Team").click();
   await button("Manage team").click();
   await page.getByLabel("Name", { exact: true }).fill(name);
   await page.getByLabel("Role", { exact: true }).fill("Release engineer");
   await button("Create worker").click();
-  await expect(page.getByRole("button", { name: new RegExp(name) })).toBeVisible();
-  await button("Open studio").click();
+  await expect(page.locator(".worker-grid")).toContainText(name);
+  await button("Loft / Classic").click();
   await button("Next room").click();
   await expect(page.locator(".nametag")).toContainText(name);
-  await button("Workers").click();
-  await page.getByRole("button", { name: new RegExp(name) }).click();
+  await page.locator(".nametag").click();
   await button("New run for " + name).click();
   await button("Start run").click();
   await expect(page.getByRole("dialog").locator("pre")).toContainText("source file");
@@ -292,7 +307,11 @@ test("add a project worker, execute a check and retire the membership", async ({
   await button("Manage team").click();
   await button("Remove " + name).click();
   await button("Confirm removal").click();
-  await expect(page.getByText(name, { exact: true })).toHaveCount(0);
+  await expect(page.locator(".worker-grid")).not.toContainText(name);
+  await expect(page.locator(".nametag").filter({ hasText: name })).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Analyze project structure " + name + " Completed" }),
+  ).toBeVisible();
 });
 
 test("a planner clarification persists across reloads", async ({ page }) => {
@@ -393,6 +412,16 @@ test("an approved file scope creates an isolated checkpoint with a reviewable di
   await page.getByRole("button", { name: "Approve step" }).click();
   await expect(dialog).toContainText("Checkpoint ");
   await expect(dialog).toContainText("+export const count = 2;");
+  if (process.env.WF_TEST_CHECK_IMAGE) {
+    await dialog.getByRole("button", { name: "Test checkpoint" }).click();
+    await expect(dialog).toContainText("tests · completed", { timeout: 30000 });
+    await dialog.locator("summary").filter({ hasText: "tests · completed" }).click();
+    await expect(dialog).toContainText("committed content and filesystem isolation");
+  } else await expect(dialog).toContainText("WORKFLOOR_CHECK_IMAGE");
+  await dialog.getByRole("button", { name: "Discard", exact: true }).click();
+  await dialog.getByRole("button", { name: "Confirm discard" }).click();
+  await expect(dialog).toContainText("Review results · discarded");
+  await expect(dialog).toContainText("+export const count = 2;");
 });
 
 test("ambiguous changes stay in chat until clarified, and separate plans stay separate", async ({
@@ -412,6 +441,21 @@ test("ambiguous changes stay in chat until clarified, and separate plans stay se
   await page.getByRole("button", { name: "Create project" }).click();
   const { id: projectId } = await (await created).json();
   await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
+  const team = await (
+    await request.post("/api/projects/" + projectId + "/team", {
+      data: {
+        action: "create",
+        profile: {
+          displayName: "Nova",
+          avatar: 0,
+          role: "Reviewer",
+          instructions: "",
+          engine: "local",
+          model: null,
+        },
+      },
+    })
+  ).json();
   const runs: Run[] = [];
   try {
     for (const title of ["Customer app", "Admin app"]) {
@@ -419,7 +463,7 @@ test("ambiguous changes stay in chat until clarified, and separate plans stay se
         data: {
           projectId,
           title,
-          steps: [{ kind: "overview", runner: "Nova", review: true }],
+          steps: [{ kind: "overview", runner: team.team[0], review: true }],
         },
       });
       expect(response.ok()).toBeTruthy();
@@ -455,7 +499,7 @@ test("ambiguous changes stay in chat until clarified, and separate plans stay se
     for (const [i, run] of runs.entries()) {
       const state = await (await request.get("/api/runs/" + run.id)).json();
       expect(state.version).toBe(i === 0 ? 2 : 1);
-      expect(state.steps[0].runner).toBe(i === 0 ? "Atlas" : "Nova");
+      expect(state.steps[0].identity.displayName).toBe(i === 0 ? "Atlas" : "Nova");
     }
   } finally {
     for (const run of runs) {
@@ -468,7 +512,7 @@ test("ambiguous changes stay in chat until clarified, and separate plans stay se
   }
 });
 
-test("Projects opens first and a planner can be changed without sending a prompt", async ({
+test("Headquarters opens first and a planner can be changed without sending a prompt", async ({
   page,
   request,
 }) => {
@@ -477,11 +521,15 @@ test("Projects opens first and a planner can be changed without sending a prompt
   await page.goto("/");
   await expect(page.getByRole("button", { name: "Open Workfloor" })).toBeVisible();
   await expect(page.getByRole("navigation").getByRole("button")).toHaveText([
+    "HQ",
     "Projects",
     "Workers",
     "Usage",
     "Settings",
   ]);
+  await expect(page.getByRole("heading", { name: "Headquarters" })).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath("headquarters.png") });
+  await page.getByRole("button", { name: "Projects", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Projects" })).toBeVisible();
   await page.screenshot({ path: test.info().outputPath("projects.png") });
   await page.getByRole("button", { name: "Settings", exact: true }).click();
@@ -590,4 +638,122 @@ test("mobile custom provider setup keeps model namespaces and clears the session
     fullPage: true,
     animations: "disabled",
   });
+});
+
+test("Director and Team Lead conversations are distinct, templates copy into a new workspace, and results can be reviewed", async ({
+  page,
+  request,
+}) => {
+  test.skip(!process.env.WF_TEST_PLANNER, "Isolated fixture runner required");
+  test.setTimeout(65000);
+  await page.setViewportSize({ width: 1380, height: 918 });
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await page.goto("/");
+  await expect(page.getByRole("status")).toHaveText("Connected");
+  const director = page.getByLabel("Message Director");
+  await director.fill("Check pending approvals");
+  await director.press("Enter");
+  await expect(page.getByText(/Director fixture received/)).toBeVisible();
+  await page.reload();
+  await expect(page.getByText(/Director fixture received/)).toBeVisible();
+  await button("Workers").click();
+  await button("New template").click();
+  await page.getByLabel("Name", { exact: true }).fill("Lina");
+  await page.getByLabel("Role", { exact: true }).fill("Accessibility engineer");
+  await button("Save changes").click();
+  await expect(page.getByText("Accessibility engineer")).toBeVisible();
+  await button("HQ").click();
+  await button("New project").click();
+  const name = "Orbit " + randomUUID().slice(-5);
+  await page.getByLabel("Project name").fill(name);
+  await page.getByLabel("Project source").selectOption("empty");
+  const created = page.waitForResponse((r) => r.url().endsWith("/api/projects") && r.status() === 201);
+  await button("Create project").click();
+  const project = await (await created).json();
+  expect(project.team).toEqual([]);
+  await expect(page.locator(".agent")).toHaveCount(1);
+  await expect(page.locator(".thread")).not.toContainText("Director fixture");
+  await page.locator(".agent").click();
+  await page.getByLabel("Name", { exact: true }).fill("Amelia");
+  await button("Save profile").click();
+  await expect(page.locator(".lead-line")).toContainText("Amelia");
+  await page.locator(".blueprint").evaluate(async (el) => {
+    const img = new Image();
+    img.src = getComputedStyle(el).backgroundImage.slice(5, -2);
+    await img.decode();
+  });
+  await page.screenshot({ path: test.info().outputPath("starter.png") });
+  await button("Team").click();
+  await button("Manage team").click();
+  await page.getByLabel("Role template").selectOption({ label: "Lina · Accessibility engineer" });
+  await button("Add to team").click();
+  await expect(page.locator(".worker-grid")).toContainText("Lina");
+  await button("Team Lead").click();
+  await page.getByLabel("Message planner").fill("Inspect project");
+  await button("Send message").click();
+  await expect(page.locator(".plan")).toBeVisible();
+  await expect(page.locator(".agent")).toHaveCount(2);
+  await button("Approve & start").click();
+  await button("Accept results").click();
+  await expect(page.getByRole("dialog")).toContainText("Review results · accepted");
+  await button("Close").click();
+  for (let i = 0; i < 9; i++) {
+    const res = await request.post("/api/projects/" + project.id + "/team", {
+      data: {
+        action: "create",
+        profile: {
+          displayName: ["Jun", "Lucas", "Mia", "Rin", "Leo", "Cleo", "Mika", "Kai", "Sora"][i],
+          avatar: i % 5,
+          role: "Engineer",
+          instructions: "",
+          engine: "local",
+          model: null,
+        },
+      },
+    });
+    expect(res.ok()).toBeTruthy();
+    if (i === 3) await expect(page.locator(".office-flags")).toContainText("Studio HQ");
+  }
+  await expect(page.locator(".agent")).toHaveCount(12);
+  await expect(page.locator(".office-flags")).toContainText("Expanded HQ");
+  await page.screenshot({ path: test.info().outputPath("expanded.png") });
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({ path: test.info().outputPath("mobile-office.png") });
+  await button("Chat").click();
+  await expect(page.getByLabel("Message planner")).toBeFocused();
+  await expect(page.getByLabel("Message planner")).toBeInViewport();
+  await page.screenshot({ path: test.info().outputPath("mobile-chat.png") });
+  const width = await page.locator(".blueprint").evaluate((el) => el.clientWidth);
+  await button("Zoom in").click();
+  expect(await page.locator(".blueprint").evaluate((el) => el.clientWidth)).toBeGreaterThan(width);
+  await button("Zoom out").click();
+  for (let i = 0; i < 9; i++) {
+    const r = await request.post("/api/projects/" + project.id + "/team", {
+      data: {
+        action: "create",
+        profile: {
+          displayName: "Engineer " + i,
+          role: "Developer",
+          avatar: i % 5,
+          model: null,
+          engine: "local",
+          instructions: "",
+        },
+      },
+    });
+    expect(r.ok()).toBeTruthy();
+  }
+  await expect(page.locator(".agent")).toHaveCount(20);
+  await page.getByLabel("Office floor").selectOption("1");
+  await expect(page.locator(".agent")).toHaveCount(1);
+  await page.locator(".agent").click();
+  await expect(page.getByRole("dialog")).toContainText("Engineer 8");
+  await button("Close").click();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375);
+  await button("HQ").click();
+  await expect(director).toBeVisible();
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({ path: test.info().outputPath("mobile-hq.png") });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375);
 });

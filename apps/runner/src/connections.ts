@@ -1,3 +1,5 @@
+import { verifyCheckpoint } from "./verification";
+import { provision, restore, publish } from "./workspaces";
 import { createServer } from "node:http";
 import { execFile } from "node:child_process";
 import { accessSync, constants, existsSync, realpathSync, unlinkSync } from "node:fs";
@@ -250,6 +252,7 @@ export async function settings(db: DB, config: Config, env: NodeJS.ProcessEnv, d
         }
         publish();
         // Make settings changes visible to admission checks before returning.
+        await db("headquarters").where({ id: 1 }).update({ capabilities: caps });
         await db("runners")
           .whereRaw("heartbeat > now() - interval '15 seconds'")
           .update({ capabilities: caps });
@@ -277,14 +280,40 @@ export async function startControl(db: DB, config: Config) {
       });
     });
   }
+  await restore(db, config);
+  await db("verifications").where({ status: "running" }).update({
+    status: "failed",
+    output: "The runner stopped before recording a result.",
+    finishedAt: db.fn.now(),
+  });
+  config.capabilities.verification = !!(config.storage && process.env.WORKFLOOR_CHECK_IMAGE);
   const update = await settings(db, config, process.env);
   const server = createServer(async (req, res) => {
     try {
-      if (req.url !== "/" || !["POST", "GET"].includes(req.method ?? "")) throw Error();
+      if (
+        !["/", "/workspace", "/publish", "/verify"].includes(req.url ?? "") ||
+        !["POST", "GET"].includes(req.method ?? "")
+      )
+        throw Error();
       let body = "";
       for await (const part of req) {
         body += part;
         if (body.length > 4096) throw Error();
+      }
+      if (req.method === "POST" && req.url !== "/") {
+        const input = JSON.parse(body);
+        if (req.url === "/verify") {
+          const check = await verifyCheckpoint(db, config, input);
+          void check.completion.catch(() => console.error("Unable to record checkpoint check."));
+          res.end(JSON.stringify({ id: check.id }));
+          return;
+        }
+        const output =
+          req.url === "/workspace" ? await provision(db, config, input) : await publish(db, config, input);
+        if (req.url === "/workspace")
+          await db("headquarters").where({ id: 1 }).update({ capabilities: config.capabilities });
+        res.end(JSON.stringify(output));
+        return;
       }
       const state = await update(req.method === "POST" ? setupInput.parse(JSON.parse(body)) : undefined);
       res.end(JSON.stringify(state));

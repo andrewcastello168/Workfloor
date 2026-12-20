@@ -41,7 +41,21 @@ async function main() {
       execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
     git(source, "init", "-q");
     await writeFile(join(source, "example.ts"), "export const count = 1;\n");
-    git(source, "add", "example.ts");
+    await writeFile(
+      join(source, "checkpoint.test.mjs"),
+      `import {test} from "node:test";
+import assert from "node:assert/strict";
+import {count} from "./example.ts";
+import {existsSync,writeFileSync} from "node:fs";
+test("committed content and filesystem isolation",()=>{
+assert.equal(count,2);
+assert.equal(existsSync(".git"),false);
+assert.equal(process.env.DATABASE_URL,undefined);
+assert.throws(()=>writeFileSync("danger","x"));
+});
+`,
+    );
+    git(source, "add", "example.ts", "checkpoint.test.mjs");
     git(source, "-c", "user.name=Test", "-c", "user.email=test@localhost", "commit", "-qm", "initial");
     const base = git(source, "rev-parse", "HEAD");
     const port = Number(process.env.TEST_WEB_PORT ?? 3141);
@@ -60,6 +74,8 @@ async function main() {
       WORKFLOOR_CODEX_BIN: "",
       WORKFLOOR_CLI_MODELS: "",
       WORKFLOOR_CHECKPOINTS: "",
+      WORKFLOOR_GITHUB: "0",
+      WORKFLOOR_CHECK_IMAGE: process.env.WF_TEST_CHECK_IMAGE ?? "",
       WORKFLOOR_WORKSPACES: "{}",
       WORKFLOOR_ROOT: source,
     };

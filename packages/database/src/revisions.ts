@@ -148,7 +148,7 @@ export async function revise(tx: Knex, project: Project, turn: Turn) {
       );
     project.team = project.team.filter((id) => id !== member.name);
   }
-  if (!project.team.length) throw new WorkflowConflict("Keep at least one member.");
+
   await tx("projects").where({ id: project.id }).update({ team: project.team });
   const version = run.version + 1;
   await tx("runs").where({ id: run.id }).update({ version, total: kept.length });

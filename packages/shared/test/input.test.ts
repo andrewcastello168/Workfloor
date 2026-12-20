@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { defaultProject, projectInput, runInput, taskInput } from "../src";
+import { repositoryName, publication, defaultProject, projectInput, runInput, taskInput } from "../src";
 
 test("validate ordered steps, prompts and database-safe project names", () => {
   const step = { runner: "Atlas", kind: "prompt", prompt: "Explain" };
@@ -9,7 +9,8 @@ test("validate ordered steps, prompts and database-safe project names", () => {
   assert.equal(projectInput.safeParse({ name: "bad\0project" }).success, false);
   assert.equal(valid([]), false);
   assert.equal(valid([step, { ...step, includePrevious: true }]), true);
-  assert.equal(valid(Array(9).fill(step)), false);
+  assert.equal(valid(Array(32).fill(step)), true);
+  assert.equal(valid(Array(33).fill(step)), false);
   for (const override of [
     { prompt: " " },
     { includePrevious: true },
@@ -49,4 +50,23 @@ test("dependency edges point to unique earlier steps", () => {
       }).success,
       false,
     );
+});
+test("GitHub repositories and publication have a narrow input boundary", () => {
+  assert.equal(repositoryName.parse("org-name/my.project"), "org-name/my.project");
+  for (const repo of [
+    "../.git",
+    "https://github.com/u/r",
+    "a/..",
+    "b/r.git",
+    "--config/z",
+    "x/y\n",
+    "a/b?repo=evil",
+    "a/b#main",
+    "a/r.GIT",
+    "u/r/extra",
+  ])
+    assert.equal(repositoryName.safeParse(repo).success, false, repo);
+  const request = { id: defaultProject, commit: "a".repeat(40), repository: "org/repo" };
+  assert.equal(publication.safeParse(request).success, false);
+  assert.equal(publication.safeParse({ ...request, confirm: true, branch: "main" }).success, false);
 });

@@ -1,29 +1,63 @@
 import type { Knex } from "knex";
-import { type Planner, type Turn, type Message } from "@workfloor/shared";
+import {
+  available,
+  type MeterTotals,
+  type Coordinator,
+  type Planner,
+  type Turn,
+  type Message,
+} from "@workfloor/shared";
 import { WorkflowConflict } from "./workflows";
 import { activeTargets, readTarget } from "./revisions";
-import { expired } from "./queue";
-export async function availablePlanner(db: Knex) {
-  const row = await db("runners")
-    .whereRaw("heartbeat > " + expired)
-    .orderBy("heartbeat", "desc")
-    .first("capabilities");
-  return row?.capabilities.planner as Planner | undefined;
+import { liveCapabilities } from "./queue";
+export async function totals(db: Knex): Promise<MeterTotals[]> {
+  return (
+    await db.raw(`select "projectId",sum("inputTokens"::bigint+"outputTokens") as tokens,count(*) as requests,count("inputTokens"::bigint+"outputTokens") as reported from (
+ select "projectId","inputTokens","outputTokens" from turns where status in ('answered','failed') and ("startedAt" is not null or "inputTokens" is not null)
+ union all select r."projectId",t."inputTokens",t."outputTokens" from tasks t join runs r on r.id=t."runId"
+ where t.engine <> 'local' and t."startedAt" is not null and t.status in ('completed','failed','cancelled')
+ ) u group by "projectId"`)
+  ).rows;
 }
-export async function conversation(db: Knex, projectId: string) {
+export async function coordinator(db: Knex, projectId: string | null) {
+  const row = await (
+    projectId ? db("projects").where({ id: projectId }) : db("headquarters").where({ id: 1 })
+  ).first("lead");
+  if (!row) throw new WorkflowConflict("Office unavailable.");
+  return row.lead as Coordinator;
+}
+export async function availablePlanner(db: Knex, override?: Planner | null) {
+  const caps = await liveCapabilities(db);
+  if (override) return caps && available(caps, override) ? override : undefined;
+  return caps?.planner;
+}
+export async function conversation(db: Knex, projectId: string | null) {
+  const person = await coordinator(db, projectId);
   const turns: Turn[] = await db("turns").where({ projectId }).orderBy("id", "desc").limit(50);
   const usage = await db("turns")
     .where({ projectId })
     .sum({ input: "inputTokens", output: "outputTokens" })
     .count({ reported: "inputTokens" })
     .first();
-  return { turns: turns.reverse(), planner: await availablePlanner(db), usage };
+  return {
+    turns: turns.reverse(),
+    coordinator: person,
+    planner: await availablePlanner(db, person.planner),
+    usage,
+  };
 }
-export function sendMessage(db: Knex, projectId: string, body: Message) {
+export function sendMessage(db: Knex, projectId: string | null, body: Message) {
   return db.transaction(async (tx) => {
-    const project = await tx("projects").where({ id: projectId, archived: false }).forUpdate().first();
+    if (!projectId && body.targetId) throw new WorkflowConflict("Open the project to revise a run.");
+    const project = await (
+      projectId
+        ? tx("projects").where({ id: projectId, archived: false })
+        : tx("headquarters").where({ id: 1 })
+    )
+      .forUpdate()
+      .first();
     if (!project) throw new WorkflowConflict("Choose an active project.");
-    const target = await availablePlanner(tx);
+    const target = await availablePlanner(tx, project.lead.planner);
     if (!target || target.engine !== body.engine || target.model !== body.model)
       throw new WorkflowConflict("Planner unavailable or changed. Review the current provider.");
     const last = await tx("turns").where({ projectId }).orderBy("id", "desc").first();
@@ -45,16 +79,55 @@ export async function expireRequests(db: Knex) {
     .orWhere((q) => q.where({ status: "planning" }).whereRaw(`"startedAt" < now() - interval '3 minutes'`))
     .update({ status: "failed", reply: "Planner unavailable. Check provider history before resending." });
 }
-export async function nextMessage(db: Knex, planner: Planner) {
+export async function nextMessage(db: Knex, planner: Planner | Planner[]) {
+  const options = Array.isArray(planner) ? planner : [planner];
+  if (!options.length) return;
   return db.transaction(async (tx) => {
     const turn: Turn | undefined = await tx("turns")
-      .where({ status: "queued", ...planner })
+      .where({ status: "queued" })
+      .whereIn(
+        ["engine", "model"],
+        options.map((p) => [p.engine, p.model]),
+      )
       .whereRaw(`"createdAt" >= now() - interval '3 minutes'`)
       .forUpdate()
       .skipLocked()
       .orderBy("id")
       .first();
     if (!turn) return;
+    if (!turn.projectId) {
+      await tx("turns").where({ id: turn.id }).update({ status: "planning", startedAt: tx.fn.now() });
+      const history = await tx("turns")
+        .whereNull("projectId")
+        .where({ status: "answered" })
+        .orderBy("id", "desc")
+        .limit(8)
+        .select("message", "reply");
+      const projects = await tx("projects")
+        .where({ archived: false })
+        .select("id", "name", tx.raw("cardinality(team)+1 as members"));
+      const runs = await tx("runs")
+        .whereIn(
+          "projectId",
+          projects.map((p) => p.id),
+        )
+        .orderBy("updatedAt", "desc")
+        .limit(100)
+        .select("projectId", "title", "status", "total", "completed");
+      return {
+        turn,
+        targets: [],
+        workspace: "",
+        context: {
+          director: await coordinator(tx, null),
+          projects,
+          runs,
+          usage: await totals(tx),
+          history: history.reverse(),
+          message: turn.message,
+        },
+      };
+    }
     const project = await tx("projects").where({ id: turn.projectId, archived: false }).first();
     if (!project) {
       await tx("turns").where({ id: turn.id }).update({ status: "failed", reply: "Project archived." });
@@ -120,6 +193,8 @@ export async function nextMessage(db: Knex, planner: Planner) {
         target: turn.target,
         project: project.name,
         description: project.description,
+        lead: project.lead,
+        roleTemplates: (await tx("templates").select("profile").limit(64)).map(({ profile }) => profile),
         team,
         history: history.reverse(),
         message: turn.message,

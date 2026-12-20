@@ -39,7 +39,13 @@ export async function details(db: Knex, id: string) {
       if (!run) return;
       const steps = await tx("tasks").where({ runId: id }).orderBy("step");
       const events = await tx("interventions").where({ runId: id }).orderBy("id");
-      return { ...run, steps, events };
+      const verifications = await tx("verifications")
+        .whereIn(
+          "taskId",
+          steps.map((s) => s.id),
+        )
+        .orderBy("id", "desc");
+      return { ...run, steps, events, verifications };
     },
     { isolationLevel: "repeatable read", readOnly: true },
   );
@@ -204,4 +210,31 @@ export function usage(db: Knex, projectId: string) {
     sum(t."inputTokens")::float as "inputTokens",sum(t."outputTokens")::float as "outputTokens",
     count(t."inputTokens")::int as metered`),
     );
+}
+
+export async function recordReview(db: Knex, id: string, version: number, outcome: "accepted" | "discarded") {
+  return db.transaction(async (tx) => {
+    const [run] = await tx("runs")
+      .where({ id, status: "completed", version })
+      .whereNull("outcome")
+      .update({ outcome })
+      .returning("*");
+    if (!run)
+      throw new WorkflowConflict("Only a completed, unreviewed version can be accepted or discarded.");
+    if (
+      await tx("verifications")
+        .whereIn("taskId", tx("tasks").where({ runId: id }).select("id"))
+        .where({ status: "running" })
+        .first()
+    )
+      throw new WorkflowConflict("Wait for checkpoint checks to finish before deciding.");
+    await tx("interventions").insert({
+      runId: id,
+      version,
+      step: run.step,
+      action: outcome,
+      note: "Source files and checkpoints retained.",
+    });
+    return run;
+  });
 }
