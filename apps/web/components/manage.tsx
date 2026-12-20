@@ -10,6 +10,8 @@ import {
   type Run,
   type Worker,
   type WorkerInput,
+  type Template,
+  type Usage,
 } from "@workfloor/shared";
 import { api } from "@/lib/live";
 import { useQuery, useAction } from "@/lib/query";
@@ -28,8 +30,12 @@ export function Projects({
   choose: (project: Project) => void;
 }) {
   const { submit, busy, error } = useAction();
-  const roots = Array.from(new Set(["default", ...floor.workers.flatMap((w) => w.capabilities.roots)]));
-  const repos = floor.workers.flatMap((w) => w.capabilities.repositories ?? []);
+  const [source, pick] = useState("local");
+  const managed = floor.capabilities?.managed;
+  const roots = Array.from(new Set(["default", ...(floor.capabilities?.roots ?? [])])).filter(
+    (r) => !/^wf_[0-9a-f]{28}$/.test(r),
+  );
+  const repos = floor.capabilities?.repositories ?? [];
   return (
     <form
       className="stack"
@@ -54,36 +60,71 @@ export function Projects({
         <textarea name="description" maxLength={250} defaultValue={edit?.description} />
       </label>
       {!edit && (
-        <label>
-          Runner workspace
-          <select name="workspace">
-            {roots.map((r) => (
-              <option key={r} value={r}>
-                {r} · {repos.includes(r) ? "Git repository" : "Local folder"}
-              </option>
-            ))}
-          </select>
+        <>
+          <label>
+            Project source
+            <select name="source" value={source} onChange={(e) => pick(e.target.value)}>
+              <option value="local">Existing local folder</option>
+              <option value="github">GitHub repository</option>
+              <option value="empty">Empty workspace</option>
+            </select>
+          </label>
+          {source === "local" ? (
+            <label>
+              Runner workspace
+              <select name="workspace">
+                {roots.map((r) => (
+                  <option key={r} value={r}>
+                    {r} · {repos.includes(r) ? "Git repository" : "Local folder"}
+                  </option>
+                ))}
+              </select>
+              <small>
+                Use a trusted folder registered on your runner. Projects with this alias share source files.
+              </small>
+            </label>
+          ) : (
+            <>
+              {source === "github" && (
+                <label>
+                  GitHub repository
+                  <input name="repository" placeholder="owner/repository" required maxLength={140} />
+                  <small>Clone the default branch into a private workspace on this runner.</small>
+                </label>
+              )}
+              {!managed ? (
+                <p role="alert">Set WORKFLOOR_CHECKPOINTS to a private directory and restart your runner.</p>
+              ) : (
+                source === "empty" && (
+                  <small>Initialize a private Git repository with an empty main branch.</small>
+                )
+              )}
+            </>
+          )}
           <small>
-            Choose a repository or folder registered on the local runner. Use a new empty folder for a fresh
-            start. Projects sharing a folder share files.
+            A Team Lead will be assigned automatically. Describe your goal to get a team proposal.
           </small>
-        </label>
+        </>
       )}
       {error && <p role="alert">{error}</p>}
       <div className="actions">
-        <Button disabled={busy}>{edit ? "Save changes" : "Create project"}</Button>
+        <Button disabled={busy || (!edit && source !== "local" && !managed)}>
+          {edit ? "Save changes" : "Create project"}
+        </Button>
       </div>
     </form>
   );
 }
 
 export function WorkerPanel({
+  projectId,
   worker,
   floor,
   start,
   show,
   close,
 }: {
+  projectId: string;
   worker: Worker;
   floor: Floor;
   start: (runner: Runner) => void;
@@ -92,14 +133,21 @@ export function WorkerPanel({
 }) {
   const [editing, setEditing] = useState(false);
   const { data, error } = useQuery<WorkerInput>("workers/" + worker.name);
-  const assigned = floor.runs.filter((run) => run.runner === worker.name);
+  const task = floor.active.find((t) => t.runner === worker.name);
+  const current = floor.runs.find((r) => r.id === task?.runId);
+  const roster = floor.workers.some((w) => w.name === worker.name);
+  const usage = useQuery<Usage[]>(
+    "projects/" + projectId + "/usage",
+    floor.recent[0]?.finishedAt,
+  ).data?.filter((row) => row.runner === worker.name && row.metered);
+  const assigned = floor.runs.filter((run) => run.runner === worker.name && run.id !== current?.id);
   if (editing && data)
     return (
       <Customize
-        capabilities={worker.capabilities}
+        capabilities={floor.capabilities ?? worker.capabilities}
         defaults={data}
         save={async (profile) => {
-          await api("workers/" + worker.name, profile, "PATCH");
+          await api("projects/" + projectId + "/workers/" + worker.name, profile, "PATCH");
           close();
         }}
       />
@@ -115,9 +163,32 @@ export function WorkerPanel({
           </DialogDescription>
         </div>
       </div>
+      {task && current && (
+        <button className="hq-row card" onClick={() => show(current)}>
+          <span>
+            <strong>{task.title}</strong>
+            <small>
+              {engines[task.engine]} {task.model} · Step {task.step} of {current.total}
+            </small>
+          </span>
+          <ChevronRight size={15} />
+        </button>
+      )}
+      {usage && (
+        <small>
+          {usage.length
+            ? usage
+                .reduce((sum, r) => sum + (r.inputTokens ?? 0) + (r.outputTokens ?? 0), 0)
+                .toLocaleString() + " reported tokens in this project"
+            : "No tokens reported for this worker"}
+        </small>
+      )}
+      {!roster && (
+        <small>Finishing an existing assignment. No new tasks can be assigned to this worker.</small>
+      )}
       <button
         className="flex items-center gap-3 rounded-xl border p-3 text-left hover:bg-muted"
-        disabled={!data}
+        disabled={!data || !roster}
         aria-label="Customize worker"
         onClick={() => setEditing(true)}
       >
@@ -139,10 +210,7 @@ export function WorkerPanel({
           </div>
         </>
       )}
-      <Button
-        disabled={!floor.workers.some((w) => w.name === worker.name)}
-        onClick={() => start(worker.name)}
-      >
+      <Button disabled={!roster} onClick={() => start(worker.name)}>
         <Plus />
         New run for {worker.displayName}
       </Button>
@@ -155,11 +223,13 @@ export function Customize({
   defaults,
   save,
   draft = false,
+  template = false,
 }: {
   capabilities: Capabilities;
   defaults: WorkerInput;
   save: (profile: WorkerInput) => Promise<void>;
   draft?: boolean;
+  template?: boolean;
 }) {
   const [avatar, setAvatar] = useState(defaults.avatar);
   const [engine, setEngine] = useState<Engine>(defaults.engine);
@@ -188,11 +258,13 @@ export function Customize({
         );
       }}
     >
-      <DialogTitle>{draft ? "Edit proposed worker" : "Customize worker"}</DialogTitle>
+      <DialogTitle>
+        {template ? "Role template" : draft ? "Edit proposed worker" : "Customize worker"}
+      </DialogTitle>
       <DialogDescription>
         {draft
           ? "These changes apply to this proposal. Review the new card before approval."
-          : "This profile is shared across assigned projects. Changes apply to new runs."}
+          : "Saved changes apply to future assignments. Existing runs keep their approved settings."}
       </DialogDescription>
       <fieldset>
         <legend>Appearance</legend>
@@ -315,7 +387,7 @@ export function Customize({
 export function Team({ project, floor, close }: { project: Project; floor: Floor; close: () => void }) {
   const { error, busy, submit } = useAction();
   const [remove, setRemove] = useState<Worker>();
-  const other = floor.workers.filter((w) => !project.team.includes(w.name));
+  const other = useQuery<Template[]>("templates").data ?? [];
   const change = (body: unknown) =>
     submit(async () => {
       await api("projects/" + project.id + "/team", body);
@@ -325,7 +397,7 @@ export function Team({ project, floor, close }: { project: Project; floor: Floor
     <>
       <DialogTitle>{project.name} team</DialogTitle>
       <DialogDescription>
-        Keep the starter team or bring in another specialist. Profiles can work across projects.
+        Copy a template or create a specialist for this project. You can also ask your Team Lead.
       </DialogDescription>
       {remove ? (
         <>
@@ -357,7 +429,7 @@ export function Team({ project, floor, close }: { project: Project; floor: Floor
                     size="sm"
                     variant="ghost"
                     aria-label={"Remove " + w.displayName}
-                    disabled={project.team.length <= 1 || busy}
+                    disabled={busy}
                     onClick={() => setRemove(w)}
                   >
                     Remove
@@ -370,15 +442,18 @@ export function Team({ project, floor, close }: { project: Project; floor: Floor
               className="flex items-end gap-2"
               onSubmit={(e) => {
                 e.preventDefault();
-                void change({ action: "add", worker: new FormData(e.currentTarget).get("worker") });
+                void change({
+                  action: "create",
+                  profile: other.find((t) => t.id === new FormData(e.currentTarget).get("worker"))?.profile,
+                });
               }}
             >
               <label className="flex-1">
-                Existing worker
+                Role template
                 <select name="worker">
                   {other.map((w) => (
-                    <option key={w.name} value={w.name}>
-                      {w.displayName} · {w.role} · {w.name.slice(0, 6)}
+                    <option key={w.id} value={w.id}>
+                      {w.profile.displayName} · {w.profile.role}
                     </option>
                   ))}
                 </select>

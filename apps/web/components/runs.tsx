@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { ChevronDown, Play, Plus, RotateCcw, Trash2 } from "lucide-react";
 import {
   actions,
@@ -240,7 +240,7 @@ export function Composer({
         <Button
           type="button"
           variant="outline"
-          disabled={steps.length >= 8}
+          disabled={steps.length >= 32}
           onClick={() =>
             setSteps([...steps, initial(floor.workers[steps.length % floor.workers.length].name)])
           }
@@ -269,12 +269,14 @@ export function Composer({
 }
 
 export function Inspector({
+  requestChanges,
   id,
   floor,
   rerun,
 }: {
   id: string;
   floor: Floor;
+  requestChanges: (run: RunDetail) => void;
   rerun: (detail: RunDetail) => void;
 }) {
   const summary = floor.runs.find((r) => r.id === id);
@@ -283,6 +285,12 @@ export function Inspector({
     "runs/" + id,
     (summary?.updatedAt ?? "") + revision,
   );
+  const checking = run?.verifications?.some((c) => c.status === "running");
+  useEffect(() => {
+    if (!checking) return;
+    const timer = setInterval(() => setRevision((r) => r + 1), 1500);
+    return () => clearInterval(timer);
+  }, [checking]);
   const [note, setNote] = useState("");
   const { submit, busy, error } = useAction();
   function act(action: Intervention["action"]) {
@@ -378,6 +386,17 @@ export function Inspector({
               );
             })}
           </div>
+          {run.status === "completed" && project && (
+            <Delivery
+              key={run.id}
+              run={run}
+              project={project}
+              enabled={!!floor.capabilities?.publishing}
+              verify={!!floor.capabilities?.verification}
+              requestChanges={() => requestChanges(run)}
+              refresh={() => setRevision((v) => v + 1)}
+            />
+          )}
           {run.events.map((event, i) => (
             <p className="event" key={i}>
               Step {event.step} · {event.action}
@@ -411,7 +430,7 @@ export function Inspector({
             <Button
               disabled={
                 project?.archived ||
-                run.steps.length > 8 ||
+                run.steps.length > 32 ||
                 run.steps.some((s) => s.files?.length || s.retired)
               }
               onClick={() => rerun(run)}
@@ -442,5 +461,178 @@ export function Inspector({
         </>
       )}
     </>
+  );
+}
+
+function Delivery({
+  run,
+  project,
+  enabled,
+  verify,
+  requestChanges,
+  refresh,
+}: {
+  run: RunDetail;
+  project: Project;
+  enabled: boolean;
+  verify: boolean;
+  requestChanges: () => void;
+  refresh: () => void;
+}) {
+  const [confirm, set] = useState("");
+  const { submit, busy: requesting, error } = useAction();
+  const busy = requesting || run.verifications?.some((c) => c.status === "running");
+  const checkpoints = run.steps.filter((s) => !!s.checkpoint && !s.retired);
+  const tests = run.steps.filter((s) => !s.retired && (s.kind === "tests" || s.kind === "types"));
+  const reported = run.steps.filter((s) => s.inputTokens != null && s.outputTokens != null);
+  const decide = (decision: string) =>
+    submit(async () => {
+      await api("runs/" + run.id + "/review", { decision, version: run.version });
+      set("");
+      refresh();
+    });
+  return (
+    <section className="delivery">
+      <h3>Review results {run.outcome && "· " + run.outcome}</h3>
+      <p>
+        {checkpoints.length} Git checkpoints ·{" "}
+        {tests.length
+          ? tests.map((t) => t.kind + " · " + t.status).join(", ")
+          : "No test or type check steps"}
+      </p>
+      <p>
+        {reported.length
+          ? reported.reduce((n, t) => n + t.inputTokens! + t.outputTokens!, 0).toLocaleString() +
+            " reported worker tokens"
+          : "No worker tokens reported"}
+      </p>
+      <small>
+        Expand the steps above for deliverables, logs and diffs. Plan checks use the source workspace. Review
+        decisions retain all checkpoints and leave source files unchanged.
+      </small>
+      {checkpoints.map((s) => (
+        <div key={s.id} className="stack">
+          <strong>
+            Step {s.step} · Verify {s.checkpoint!.commit.slice(0, 10)}
+          </strong>
+          {run.verifications
+            ?.filter((v) => v.taskId === s.id)
+            .map((v) => (
+              <details key={v.id}>
+                <summary>
+                  {v.kind} · {v.status} · {new Date(v.startedAt).toLocaleTimeString()}
+                </summary>
+                <small>
+                  {v.image} · {v.commit}
+                </small>
+                {v.output && <pre>{v.output}</pre>}
+              </details>
+            ))}
+          {!run.outcome &&
+            !project.archived &&
+            (verify ? (
+              <>
+                <small>Runs code from this commit in the configured offline Docker image.</small>
+                <div className="flex flex-wrap gap-2">
+                  {(["tests", "types"] as const).map((kind) => (
+                    <Button
+                      key={kind}
+                      disabled={busy}
+                      variant="outline"
+                      onClick={() =>
+                        submit(async () => {
+                          await api("verify", {
+                            id: s.id,
+                            commit: s.checkpoint!.commit,
+                            kind,
+                            confirm: true,
+                          });
+                          refresh();
+                        })
+                      }
+                    >
+                      {kind === "tests" ? "Test checkpoint" : "Check types"}
+                    </Button>
+                  ))}
+                </div>
+              </>
+            ) : (
+              <small>Set WORKFLOOR_CHECK_IMAGE on the runner to test this commit in isolation.</small>
+            ))}
+        </div>
+      ))}
+      {run.outcome === "accepted" &&
+        project.repository &&
+        checkpoints.map((s) => (
+          <div className="notice" key={s.id}>
+            <strong>
+              Step {s.step} · {s.checkpoint!.commit.slice(0, 10)}
+            </strong>
+            {s.publication?.startsWith("https://") ? (
+              <a className="more" href={s.publication} target="_blank" rel="noreferrer">
+                View draft pull request
+              </a>
+            ) : s.publication ? (
+              <p>Publication in progress. Check GitHub before retrying.</p>
+            ) : !enabled ? (
+              <p>Enable WORKFLOOR_GITHUB and sign in with gh on the runner.</p>
+            ) : confirm === s.id ? (
+              <>
+                <p>
+                  Push this checkpoint to {project.repository} on workfloor/{s.id} and open a draft PR against{" "}
+                  {project.branch}? GitHub Actions may run.
+                </p>
+                <Button
+                  disabled={busy}
+                  onClick={() =>
+                    submit(async () => {
+                      await api("publish", {
+                        id: s.id,
+                        commit: s.checkpoint!.commit,
+                        repository: project.repository,
+                        confirm: true,
+                      });
+                      set("");
+                      refresh();
+                    })
+                  }
+                >
+                  Confirm push and draft PR
+                </Button>{" "}
+                <button onClick={() => set("")}>Back</button>
+              </>
+            ) : (
+              <Button variant="outline" onClick={() => set(s.id)} disabled={project.archived}>
+                Create draft PR
+              </Button>
+            )}
+          </div>
+        ))}
+      {!run.outcome && confirm === "discard" ? (
+        <div className="flex gap-3">
+          <Button disabled={busy} onClick={() => decide("discarded")}>
+            Confirm discard
+          </Button>
+          <button onClick={() => set("")}>Back</button>
+        </div>
+      ) : (
+        <div className="flex flex-wrap gap-2">
+          {!run.outcome && (
+            <>
+              <Button disabled={busy} onClick={() => decide("accepted")}>
+                Accept results
+              </Button>
+              <Button variant="outline" onClick={() => set("discard")}>
+                Discard
+              </Button>
+            </>
+          )}
+          <Button disabled={project.archived} variant="outline" onClick={requestChanges}>
+            Request changes
+          </Button>
+        </div>
+      )}
+      {error && <p role="alert">{error}</p>}
+    </section>
   );
 }

@@ -1,5 +1,6 @@
 import "@fontsource-variable/inter";
 import "./globals.css";
+import "./hq.css";
 
 export const metadata = {
   title: "Workfloor",
